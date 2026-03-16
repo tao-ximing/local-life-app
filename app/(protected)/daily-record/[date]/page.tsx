@@ -1,0 +1,92 @@
+import { parseISO } from "date-fns";
+import { BookOpenText, Dumbbell, UtensilsCrossed } from "lucide-react";
+import { notFound } from "next/navigation";
+
+import { PageHeader } from "@/components/page-header";
+import { SummaryCard } from "@/components/summary-card";
+import { isValidDateKey } from "@/lib/date";
+import { formatDayTitle, formatWeekday, getMessages, getMoodLabel, joinLocalized } from "@/lib/i18n";
+import { getLanguage } from "@/lib/server/i18n";
+import { getDailyRecord } from "@/lib/server/queries";
+import { formatEstimateRange, summarizeText } from "@/lib/utils";
+
+export default async function DailyRecordPage({
+  params,
+}: {
+  params: Promise<{ date: string }>;
+}) {
+  const { date } = await params;
+
+  if (!isValidDateKey(date)) {
+    notFound();
+  }
+
+  const lang = await getLanguage();
+  const messages = getMessages(lang);
+  const record = await getDailyRecord(date);
+  const currentDate = parseISO(date);
+  const separator = lang === "zh" ? "，" : ", ";
+  const dash = lang === "zh" ? " · " : " - ";
+  const dietSummary = summarizeText(
+    [record.diet?.breakfast, record.diet?.lunch, record.diet?.dinner, record.diet?.snacks]
+      .filter(Boolean)
+      .join(separator),
+    92,
+  );
+  const fitnessNames = record.fitness?.exercises.map((item) => item.name).filter(Boolean) ?? [];
+  const fitnessSummary = summarizeText(
+    record.fitness?.summary || fitnessNames.join(separator) || record.fitness?.notes || "",
+    92,
+  );
+
+  return (
+    <>
+      <PageHeader
+        title={formatDayTitle(currentDate, lang)}
+        description={formatWeekday(currentDate, lang)}
+        backHref="/calendar"
+        backLabel={messages.meta.back}
+      />
+
+      <div className="space-y-3">
+        <SummaryCard
+          href={`/diary/${date}`}
+          title={messages.dailyRecord.diaryTitle}
+          summary={
+            record.diary
+              ? `${record.diary.title || messages.common.untitled}${dash}${summarizeText(record.diary.content, 92)}`
+              : messages.dailyRecord.diaryEmpty
+          }
+          meta={getMoodLabel(record.diary?.mood) || messages.dailyRecord.diaryAction}
+          icon={BookOpenText}
+        />
+        <SummaryCard
+          href={`/diet/${date}`}
+          title={messages.dailyRecord.dietTitle}
+          summary={record.diet ? dietSummary || messages.dailyRecord.dietSaved : messages.dailyRecord.dietEmpty}
+          meta={
+            record.diet?.calorieEstimate
+              ? formatEstimateRange(record.diet.calorieEstimate, lang)
+              : record.diet
+                ? messages.dailyRecord.dietAction
+                : messages.dailyRecord.dietAdd
+          }
+          icon={UtensilsCrossed}
+        />
+        <SummaryCard
+          href={`/fitness/${date}`}
+          title={messages.dailyRecord.fitnessTitle}
+          summary={record.fitness ? fitnessSummary || messages.dailyRecord.fitnessAction : messages.dailyRecord.fitnessEmpty}
+          meta={
+            record.fitness?.calorieEstimate
+              ? formatEstimateRange(record.fitness.calorieEstimate, lang)
+              : fitnessNames.length > 0
+                ? joinLocalized(fitnessNames, lang)
+                : messages.dailyRecord.fitnessAction
+          }
+          icon={Dumbbell}
+        />
+      </div>
+    </>
+  );
+}
