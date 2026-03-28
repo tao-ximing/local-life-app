@@ -2,6 +2,7 @@ import Link from "next/link";
 import { addMonths, format, parse } from "date-fns";
 import { CheckSquare, CloudSun, Flower2 } from "lucide-react";
 
+import { CalendarExport } from "@/components/calendar-export";
 import { MonthCalendar } from "@/components/calendar/month-calendar";
 import { LanguageToggle } from "@/components/language-toggle";
 import { PageHeader } from "@/components/page-header";
@@ -63,7 +64,7 @@ export default async function CalendarPage({
       <PageHeader
         title={messages.calendar.title}
         description={messages.calendar.description}
-        action={<LanguageToggle />}
+        action={<div className="flex items-start gap-2"><LanguageToggle /><CalendarExport /></div>}
       />
 
       <div className="grid gap-4 sm:grid-cols-2">

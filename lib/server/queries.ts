@@ -772,6 +772,39 @@ export async function getDailyRecord(recordDate: string): Promise<DailyRecordDet
   };
 }
 
+export async function exportDailyRecords(
+  from: string,
+  to: string,
+  include: { diary: boolean; diet: boolean; fitness: boolean },
+): Promise<DailyRecordDetail[]> {
+  const { rows } = await query<{ record_date: string | Date }>(
+    `
+      SELECT record_date
+      FROM daily_records
+      WHERE record_date BETWEEN $1 AND $2
+      ORDER BY record_date ASC
+    `,
+    [from, to],
+  );
+
+  const results: DailyRecordDetail[] = [];
+
+  for (const row of rows) {
+    const date = ensureDateShape(row.record_date);
+    const [diary, diet, fitness] = await Promise.all([
+      include.diary ? getDiary(date) : Promise.resolve(null),
+      include.diet ? getDiet(date) : Promise.resolve(null),
+      include.fitness ? getFitness(date) : Promise.resolve(null),
+    ]);
+
+    if (diary || diet || fitness) {
+      results.push({ date, diary, diet, fitness });
+    }
+  }
+
+  return results;
+}
+
 export async function getWeatherSnapshot(): Promise<WeatherSnapshot | null> {
   const { rows } = await query<{
     city: string;

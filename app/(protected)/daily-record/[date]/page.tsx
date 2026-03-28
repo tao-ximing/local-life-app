@@ -2,6 +2,7 @@ import { parseISO } from "date-fns";
 import { BookOpenText, Dumbbell, UtensilsCrossed } from "lucide-react";
 import { notFound } from "next/navigation";
 
+import { ExportDayButton } from "@/components/export-day-button";
 import { PageHeader } from "@/components/page-header";
 import { SummaryCard } from "@/components/summary-card";
 import { isValidDateKey } from "@/lib/date";
@@ -46,6 +47,7 @@ export default async function DailyRecordPage({
         description={formatWeekday(currentDate, lang)}
         backHref="/calendar"
         backLabel={messages.meta.back}
+        action={<ExportDayButton date={date} />}
       />
 
       <div className="space-y-3">

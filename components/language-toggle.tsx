@@ -33,11 +33,11 @@ export function LanguageToggle() {
   }
 
   return (
-    <div className="flex flex-col items-end gap-2">
-      <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-[var(--app-muted)]">
+    <div className="flex flex-col items-end gap-1">
+      <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--app-muted)]">
         {messages.language.toggleLabel}
       </span>
-      <div className="inline-flex rounded-full border border-[var(--app-line)] bg-white/85 p-1 shadow-sm">
+      <div className="inline-flex rounded-full border border-[var(--app-line)] bg-white/85 p-0.5 shadow-sm">
         {options.map((option) => (
           <button
             key={option}
@@ -46,7 +46,7 @@ export function LanguageToggle() {
             disabled={isPending}
             aria-pressed={lang === option}
             className={cn(
-              "rounded-full px-3 py-1.5 text-xs font-semibold transition",
+              "rounded-full px-2.5 py-1 text-[11px] font-semibold transition",
               lang === option
                 ? "bg-[var(--app-primary)] text-white"
                 : "text-[var(--app-muted)] hover:bg-[var(--app-primary)]/10",
