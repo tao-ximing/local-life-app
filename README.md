@@ -13,8 +13,8 @@
   - 热量 = MET × 个人体重（kg）× 运动时长（小时），上下浮动 12% 作为区间；未设置体重时按 55 kg 计
   - 无氧的运动时长由组数、次数（或每组秒数）、每次秒数、组间休息推算
   - 器械重量和年龄目前只做记录，不参与计算
-  - MET 公式优先用本地缓存和内置预设；都没有时才请求 Gemini 查公式，结果缓存复用
-- Diet 可选用 Gemini 估算全天热量区间
+  - MET 公式优先用本地缓存和内置预设；都没有时才请求 Gemini（经本机 agy CLI）查公式，结果缓存复用
+- Diet 可用 Gemini（经本机 agy CLI）估算全天热量区间
 - Mine：Basic Profile / Cycle Settings（含真实经期记录）/ Files
 
 ## 首次安装（Linux）
@@ -42,9 +42,12 @@ AUTH_USERNAME=owner
 AUTH_PASSWORD=请改成你自己的密码
 # 至少 16 位随机字符串，生成：openssl rand -hex 32
 SESSION_SECRET=
-# 可选：启用 Gemini 估算时填写
-# GEMINI_API_KEY=
+# 可选：热量估算用的 agy 模型（默认 gemini-3.8-flash-low,gemini-4-neon-low）和每个模型的超时
+# GEMINI_MODELS=
+# GEMINI_TIMEOUT_MS=20000
 ```
+
+热量估算需要这台机器上装好并登录 agy（Antigravity CLI，`agy -p /quota` 能跑通），用 Gemini 订阅额度，不需要 API key。
 
 初始化数据库（建表、补列、执行未跑过的迁移；可重复执行）：
 
@@ -105,6 +108,6 @@ tailscale serve --https=8780 off
 - 上传限制：单个文件 25 MB，一次最多选 20 个（浏览器先整批检查，再逐个上传）；照片仅接受 JPEG / PNG / WebP / GIF / HEIC / AVIF
 - 日记、饮食、健身的照片会在服务端压缩（长边 2048、JPEG、去掉 EXIF/GPS），不保留原图；想留原件请放到文件库
 - 只有文件头与声明类型相符的图片、PDF 和常见音视频会在浏览器里直接预览，其余文件一律以下载方式返回
-- Gemini：饮食估算会发送餐单、备注和年龄、身高、体重；健身估算只发送缺公式动作的名称和组数、次数、时长等参数。照片和文件从不发送
+- Gemini（经本机 agy CLI）：饮食估算会发送餐单、备注和年龄、身高、体重；健身估算只发送缺公式动作的名称和组数、次数、时长等参数。照片和文件从不发送。agy 会在本机 `~/.gemini/antigravity-cli/` 保存这些对话
 
 架构和数据流见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，行为和数据格式变更见 [CHANGELOG.md](CHANGELOG.md)。

@@ -1,6 +1,6 @@
 # Sprout Life 架构
 
-基线 v0（2026-11-28），当前对应 CHANGELOG 的 v0.1。本文只写数据流和边界：有哪些阶段、每段输入输出什么格式、谁调用谁。改了数据格式或行为，要在同一个 commit 里同步更新本文和 [CHANGELOG.md](../CHANGELOG.md)。
+基线 v0（2026-11-28），当前对应 CHANGELOG 的 v0.2。本文只写数据流和边界：有哪些阶段、每段输入输出什么格式、谁调用谁。改了数据格式或行为，要在同一个 commit 里同步更新本文和 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 全景
 
@@ -19,12 +19,12 @@
                 ▼                   ▼
         lib/server/queries.ts   lib/server/uploads.ts ─▶ uploads/（磁盘）
         lib/server/session.ts   lib/server/weather.ts ─▶ Open-Meteo
-                │               lib/server/ai.ts      ─▶ Google Gemini
+                │               lib/server/ai.ts      ─▶ lib/server/agy.ts ─子进程─▶ agy CLI ─▶ Google Gemini
                 ▼
         lib/server/db.ts（pg 连接池）──Unix socket/peer──▶ 本机 PostgreSQL「sprout」
 ```
 
-只有三类外部出口：Open-Meteo（天气）、Gemini（热量估算，需配置 key）、PostgreSQL（本机）。浏览器只跟本应用打交道。
+只有三类外部出口：Open-Meteo（天气）、Gemini（热量估算，经本机的 agy CLI，用 Gemini 订阅额度，不需要 API key）、PostgreSQL（本机）。浏览器只跟本应用打交道。
 
 ## 阶段与边界
 
@@ -86,9 +86,15 @@
 - 饮食：把餐单、备注和年龄、身高、体重发给 Gemini。回复经 zod 校验后裁成合理区间，返回 `{low, high, summary, method:"ai"}`。
 - 健身：每个动作先找公式，顺序是：`fitness_calorie_formulas` 缓存 → 内置预设 → 都没有时只把这些动作的名称和组数、次数、时长等参数发给 Gemini 查 MET 公式（回复经 zod 校验后写入缓存）→ 仍没有就用通用兜底公式。
   - 热量 = MET × 体重（kg）× 小时，上下各浮动 12%。体重取资料里 20–300 kg 范围内的值，否则按 55 kg。
-- `runGeminiJson(prompt, schema)` 按模型池依次尝试，返回第一个解析成功且符合 schema 的结果。每次请求超时 8 秒。
+- `runGeminiJson(prompt, schema)`（`lib/server/ai.ts`）按模型池依次尝试，返回第一个解析成功且符合 zod schema 的结果；某个模型失败或格式不对就换下一个，不在同一模型上重答。
+  - 调用走 `lib/server/agy.ts`（agy-plugin-cc 的 TS 客户端副本，源头 `~/agy-plugin-cc/plugins/agy/skills/agy-api/agy_api.ts`，**不要只在这里改**）：子进程运行 `agy`，用精简 agent（不带 agy 写代码用的系统提示词和工具），system 是固定的一句"只回一个 JSON"，prompt 从 stdin 传；每次调用都是新对话；带 `--project local-life-app`（只用来在 agy 历史里归类）。
+  - agy 路径：`AGY_BIN` → PATH → `~/.local/bin/agy`（systemd 服务的 PATH 里没有 `~/.local/bin`，靠最后这个兜底）。agy 要在这台机器上装好并登录。
+  - 模型池默认 `gemini-3.8-flash-low`、`gemini-4-neon-low`（agy 的模型名，`agy models` 列出；可用 `GEMINI_MODELS` / `GEMINI_MODEL` 改）。每个模型超时默认 20 秒（`GEMINI_TIMEOUT_MS`），两个都超时也在浏览器的 45 秒超时之内。
+  - 实测（2026-11-28）：饮食估算 6.3 秒、健身公式 6.5 秒（第一个模型就成功）。比原来直接调 API（约 1 秒）慢。
+  - 自动生成的 agent 放在 `~/.cache/agy-api/<哈希>/`；agy 自己会在本机 `~/.gemini/antigravity-cli/` 保存每次对话（包括发出去的餐单和身体数据）。
 - 客户端会记录表单的修订号：估算期间表单有改动，返回的结果就丢弃；估算进行中不能保存。
 - 照片、文件路径和 URL 都不会发给 Gemini。
+- 估算失败时饮食页的提示：找不到 agy、超时、其他失败三种（`buildDietEstimateErrorMessage`）。
 
 ### 6. 上传与文件
 

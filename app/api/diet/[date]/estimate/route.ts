@@ -46,12 +46,12 @@ function clampDietRange(low: number, high: number, mealCount: number) {
 function buildDietEstimateErrorMessage(error: unknown) {
   const message = error instanceof Error ? error.message : "";
 
-  if (message.includes("Gemini API key is not configured")) {
-    return "\u8fd8\u6ca1\u6709\u914d\u7f6e Gemini API key\uff0c\u8bf7\u5728 .env.local \u91cc\u8bbe\u7f6e GEMINI_API_KEY \u540e\u91cd\u542f\u670d\u52a1\u3002";
+  if (message.includes("找不到 agy")) {
+    return "服务器上找不到 agy 命令，热量估算用不了。请在服务器上安装并登录 agy（Antigravity CLI）后重试。";
   }
 
-  if (message.includes("timed out")) {
-    return "\u0047\u0065\u006d\u0069\u006e\u0069 API \u8bf7\u6c42\u8d85\u65f6\u4e86\uff0c\u8bf7\u7a0d\u540e\u518d\u8bd5\u4e00\u6b21\u3002";
+  if (message.includes("超时") || /timed? ?out/i.test(message)) {
+    return "Gemini 请求超时了，请稍后再试一次。";
   }
 
   return "\u0041\u0049\u9884\u6d4b\u5931\u8d25\u4e86\uff0c\u8bf7\u8fc7\u4e00\u4f1a\u513f\u518d\u70b9\u4e00\u6b21\u4f30\u7b97\u8bd5\u8bd5\u3002";

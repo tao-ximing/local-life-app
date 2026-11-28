@@ -3,6 +3,33 @@
 只记三类改动：**数据格式变了**、**行为变了**、**某个决定被推翻了**。普通重构和小修看 git log。
 改了数据格式或行为，要在同一个 commit 里同步更新本文件和 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+## v0.2 — 2026-11-28
+
+### 行为变化
+
+- **热量估算改走本机 agy CLI，不再直接调 Gemini API**：不需要 `GEMINI_API_KEY` 了（之前 `.env.local` 里没配 key，估算实际用不了）。用 Gemini 订阅额度。调用走 `lib/server/agy.ts`（agy-plugin-cc 的 TS 客户端副本）：精简 agent，不带 agy 写代码用的系统提示词和工具；每次都是新对话。
+- 模型池默认改为 agy 的 `gemini-3.8-flash-low` → `gemini-4-neon-low`；每个模型超时从 8 秒改为 20 秒（浏览器端 45 秒不变）。一次估算从约 1 秒变成 6–7 秒（2026-11-28 实测）。
+- 饮食估算的错误提示：去掉"没有配置 Gemini API key"，改为"服务器上找不到 agy"；超时提示同时认 agy 的超时。
+- 隐私：发出去的内容不变（饮食：餐单、备注、年龄、身高、体重；健身：动作名称和参数），但 agy 会在本机 `~/.gemini/antigravity-cli/` 保存每次对话。
+
+### 数据格式
+
+- 环境变量：去掉 `GEMINI_API_KEY`、`GOOGLE_API_KEY`（`lib/env.ts` 不再读取）。`GEMINI_MODEL` / `GEMINI_MODELS` 现在填 agy 的模型名；`GEMINI_TIMEOUT_MS` 默认 20000。新增可选的 `AGY_BIN`（agy 路径，默认 PATH → `~/.local/bin/agy`），由 `lib/server/agy.ts` 直接读，没有进 `lib/env.ts`。
+- 本机新增 `~/.cache/agy-api/<哈希>/.agents/agents/raw/agent.md`（自动生成，权限 600）。
+- 数据库和 API 形状都没变。
+
+### 决策记录
+
+- **用 agy，不用 Gemini API key**：用户统一用 agy 的订阅额度；改用 agy 的做法从 auto job 项目抽成通用插件 agy-plugin-cc，这里用它的 TS 客户端副本（复制进仓库，不引用仓库外的文件：插件升级或挪位置不会让估算悄悄失效）。代价是慢（6–7 秒）。
+- **同一模型不重答，失败直接换下一个模型**（`retries: 0`）：两个模型各 20 秒，最坏情况也在浏览器的 45 秒之内。
+- **system 用固定的一句"只回 JSON"，任务说明仍在 prompt 里**：两个估算的 prompt 原样保留，只换了调用方式，估算口径不变。
+
+### 验证（2026-11-28）
+
+- `npx tsc --noEmit`、`npm run lint` 通过。
+- 把 `lib/server/ai.ts` + `agy.ts` 单独编译后真调 agy（没有经过网页登录）：饮食 prompt → `{low:1050, high:1550, likely:1280, summary}` 通过 zod 校验，6.3 秒；健身公式 prompt → 1 条公式通过校验，6.5 秒；`AGY_BIN` 指向不存在的路径时报"找不到 agy"，两个模型都试过。
+- **没有做**：网页端到端点"估算"按钮（要用真实账号登录）；`npm run build` 和重启 `sprout-life` 服务（正在运行的服务还是旧代码，要重新构建并重启才生效）。
+
 ## v0.1 — 2026-11-28
 
 ### 行为变化
