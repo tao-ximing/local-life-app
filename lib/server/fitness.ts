@@ -1,11 +1,11 @@
 import type {
-  EstimateMethod,
   FitnessCalorieFormula,
   FitnessCalorieFormulaInput,
   FitnessExercise,
   FitnessExerciseType,
   Profile,
 } from "@/lib/types";
+import { WEIGHT_RANGE } from "@/lib/validation";
 
 const PRESET_FORMULAS: Array<
   FitnessCalorieFormulaInput & {
@@ -216,20 +216,6 @@ function asPositiveNumber(value: number | null | undefined) {
   return value > 0 ? value : null;
 }
 
-export function parseWeightKgValues(raw: string | null | undefined): number[] {
-  if (!raw) return [];
-  const parts = raw.replace(/\uff0c/g, ",").split(",");
-  return parts
-    .map((s) => Number(s.trim()))
-    .filter((n) => Number.isFinite(n) && n > 0);
-}
-
-export function averageWeightKg(raw: string | null | undefined): number | null {
-  const values = parseWeightKgValues(raw);
-  if (values.length === 0) return null;
-  return values.reduce((a, b) => a + b, 0) / values.length;
-}
-
 export function normalizeExerciseName(name: string) {
   return name.trim().toLowerCase().replace(/\s+/g, " ");
 }
@@ -294,7 +280,13 @@ export function applyFitnessFormula(
     return null;
   }
 
-  const weightKg = profile.weightKg ?? 55;
+  // Calories = MET × body weight (kg) × hours. Equipment weight and age are not
+  // part of the formula. Falls back to 55 kg when the stored weight is missing or
+  // outside WEIGHT_RANGE (older rows predate that check).
+  const weightKg =
+    profile.weightKg !== null && profile.weightKg >= WEIGHT_RANGE.min && profile.weightKg <= WEIGHT_RANGE.max
+      ? profile.weightKg
+      : 55;
   const durationMinutes =
     exercise.exerciseType === "cardio"
       ? asPositiveInt(exercise.durationMinutes)
@@ -365,12 +357,4 @@ export function combineFitnessEstimate(exercises: FitnessExercise[]) {
     low: resolved.reduce((sum, item) => sum + (item.caloriesLow ?? 0), 0),
     high: resolved.reduce((sum, item) => sum + (item.caloriesHigh ?? 0), 0),
   };
-}
-
-export function normalizeEstimateMethod(value: string | null | undefined): EstimateMethod {
-  if (value === "ai" || value === "formula") {
-    return value;
-  }
-
-  return "heuristic";
 }

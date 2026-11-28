@@ -42,8 +42,9 @@ export function MonthCalendar({
 }: {
   monthLabel: string;
   monthKey: string;
-  prevMonthKey: string;
-  nextMonthKey: string;
+  /** null at the edge of the supported date range: the arrow is shown disabled. */
+  prevMonthKey: string | null;
+  nextMonthKey: string | null;
   days: CalendarDay[];
   sectionLabel: string;
   weekLabels: readonly string[];
@@ -64,20 +65,32 @@ export function MonthCalendar({
           </h2>
         </div>
         <div className="flex items-center gap-2">
-          <Link
-            href={{ pathname: "/calendar", query: { month: prevMonthKey } }}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--app-text)] ring-1 ring-[var(--app-line)] transition hover:bg-[var(--app-primary)]/10"
-            aria-label={prevMonthLabel}
-          >
-            <ChevronLeft className="h-5 w-5" />
-          </Link>
-          <Link
-            href={{ pathname: "/calendar", query: { month: nextMonthKey } }}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--app-text)] ring-1 ring-[var(--app-line)] transition hover:bg-[var(--app-primary)]/10"
-            aria-label={nextMonthLabel}
-          >
-            <ChevronRight className="h-5 w-5" />
-          </Link>
+          {prevMonthKey ? (
+            <Link
+              href={{ pathname: "/calendar", query: { month: prevMonthKey } }}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--app-text)] ring-1 ring-[var(--app-line)] transition hover:bg-[var(--app-primary)]/10"
+              aria-label={prevMonthLabel}
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </Link>
+          ) : (
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--app-text)] ring-1 ring-[var(--app-line)] transition hover:bg-[var(--app-primary)]/10 opacity-40" aria-disabled="true" aria-label={prevMonthLabel}>
+              <ChevronLeft className="h-5 w-5" />
+            </span>
+          )}
+          {nextMonthKey ? (
+            <Link
+              href={{ pathname: "/calendar", query: { month: nextMonthKey } }}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--app-text)] ring-1 ring-[var(--app-line)] transition hover:bg-[var(--app-primary)]/10"
+              aria-label={nextMonthLabel}
+            >
+              <ChevronRight className="h-5 w-5" />
+            </Link>
+          ) : (
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--app-text)] ring-1 ring-[var(--app-line)] transition hover:bg-[var(--app-primary)]/10 opacity-40" aria-disabled="true" aria-label={nextMonthLabel}>
+              <ChevronRight className="h-5 w-5" />
+            </span>
+          )}
         </div>
       </div>
 

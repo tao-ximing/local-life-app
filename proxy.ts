@@ -1,27 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { env } from "@/lib/env";
-import { verifySessionToken } from "@/lib/server/session";
+import { getSession, SESSION_COOKIE_NAME } from "@/lib/server/session";
 
-const SESSION_COOKIE_NAME = "sprout.sid";
-const PUBLIC_PATHS = ["/login", "/api/login", "/favicon.ico"];
-
-function isPublicPath(pathname: string) {
-  return PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
-}
-
-function isStaticAsset(pathname: string) {
-  return pathname.startsWith("/_next") || pathname.startsWith("/public");
-}
+// The only routes reachable without a session. Everything else, including every
+// /api route regardless of its path or file extension, requires a valid session.
+const PUBLIC_PATHS = new Set(["/login", "/api/login", "/favicon.ico"]);
 
 export async function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const { pathname, search } = request.nextUrl;
+  const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
 
-  if (isStaticAsset(pathname) || isPublicPath(pathname)) {
-    const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-
+  if (PUBLIC_PATHS.has(pathname)) {
+    // Only /login looks at the session (to skip the form when already signed
+    // in), and a database problem must not make the login page itself fail.
     if (pathname === "/login" && token) {
-      const session = await verifySessionToken(token, env.SESSION_SECRET);
+      const session = await getSession(token).catch(() => null);
 
       if (session) {
         return NextResponse.redirect(new URL("/calendar", request.url));
@@ -31,23 +24,43 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const session = token ? await verifySessionToken(token, env.SESSION_SECRET) : null;
+  let session;
+
+  try {
+    session = await getSession(token);
+  } catch (error) {
+    console.error("Session lookup failed:", error);
+
+    return pathname.startsWith("/api/")
+      ? NextResponse.json({ message: "Service temporarily unavailable." }, { status: 503 })
+      : new NextResponse("Sprout Life is temporarily unavailable (database). Please try again shortly.", {
+          status: 503,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "Retry-After": "10" },
+        });
+  }
 
   if (session) {
     return NextResponse.next();
   }
 
-  if (pathname.startsWith("/api")) {
+  if (pathname.startsWith("/api/")) {
     return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
   }
 
   const loginUrl = new URL("/login", request.url);
-  loginUrl.searchParams.set("next", pathname);
+  loginUrl.searchParams.set("next", `${pathname}${search}`);
 
-  return NextResponse.redirect(loginUrl);
+  const response = NextResponse.redirect(loginUrl);
+
+  if (token) {
+    response.cookies.delete(SESSION_COOKIE_NAME);
+  }
+
+  return response;
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|.*\\.(?:png|jpg|jpeg|svg|webp|ico)$).*)"],
+  // Only Next.js build assets are skipped. Do not add extension-based exclusions:
+  // they would also exempt API paths such as /api/x/foo.png from authentication.
+  matcher: ["/((?!_next/static|_next/image).*)"],
 };

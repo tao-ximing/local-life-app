@@ -1,15 +1,15 @@
 "use client";
 
-import { format } from "date-fns";
 import { Download, X } from "lucide-react";
 import { useState } from "react";
 
 import { useLanguage } from "@/components/providers/language-provider";
 import { cn } from "@/lib/utils";
+import { todayKey } from "@/lib/date";
 
 export function ExportPanel({ onClose }: { onClose: () => void }) {
   const { messages } = useLanguage();
-  const today = format(new Date(), "yyyy-MM-dd");
+  const today = todayKey();
 
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);

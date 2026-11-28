@@ -1,12 +1,11 @@
 import Link from "next/link";
-import { addMonths, format, parse } from "date-fns";
 import { CheckSquare, CloudSun, Flower2 } from "lucide-react";
 
 import { CalendarExport } from "@/components/calendar-export";
 import { MonthCalendar } from "@/components/calendar/month-calendar";
 import { LanguageToggle } from "@/components/language-toggle";
 import { PageHeader } from "@/components/page-header";
-import { isValidMonthKey } from "@/lib/date";
+import { currentMonthKey, isValidMonthKey, shiftMonthKey, todayKey } from "@/lib/date";
 import { getMessages } from "@/lib/i18n";
 import { getLanguage } from "@/lib/server/i18n";
 import { getCalendarSnapshot, getGlobalTodos } from "@/lib/server/queries";
@@ -21,15 +20,16 @@ export default async function CalendarPage({
   const resolvedSearchParams = await searchParams;
   const requestedMonth =
     typeof resolvedSearchParams.month === "string" ? resolvedSearchParams.month : "";
-  const monthKey = isValidMonthKey(requestedMonth) ? requestedMonth : format(new Date(), "yyyy-MM");
+  const monthKey = isValidMonthKey(requestedMonth) ? requestedMonth : currentMonthKey();
   const lang = await getLanguage();
   const messages = getMessages(lang);
-  const [snapshot, todos, weather] = await Promise.all([
+  const [snapshot, todoState, weather] = await Promise.all([
     getCalendarSnapshot(monthKey, lang),
     getGlobalTodos(),
     getWeatherForCalendar(),
   ]);
-  const monthDate = parse(`${monthKey}-01`, "yyyy-MM-dd", new Date());
+  const todos = todoState.todos;
+  const weatherIsToday = weather?.weatherDate === todayKey();
   const completedTodos = todos.filter((item) => item.completed).length;
   const legendItems = [
     {
@@ -96,7 +96,7 @@ export default async function CalendarPage({
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--app-muted)]">
-                {messages.calendar.weatherTitle}
+                {weather && !weatherIsToday ? messages.calendar.weatherTitleStale : messages.calendar.weatherTitle}
               </p>
               <p className="mt-2 text-lg font-semibold text-[var(--app-text)]">
                 {weather
@@ -110,7 +110,10 @@ export default async function CalendarPage({
               </p>
               {weather ? (
                 <p className="mt-2 text-xs text-[var(--app-muted)]">
-                  {messages.common.updatedToday} · {weather.source}
+                  {weatherIsToday
+                    ? messages.common.updatedToday
+                    : `${messages.common.weatherAsOf} ${weather.weatherDate}`}{" "}
+                  · {weather.source}
                 </p>
               ) : null}
             </div>
@@ -124,8 +127,8 @@ export default async function CalendarPage({
       <MonthCalendar
         monthLabel={snapshot.monthLabel}
         monthKey={snapshot.monthKey}
-        prevMonthKey={format(addMonths(monthDate, -1), "yyyy-MM")}
-        nextMonthKey={format(addMonths(monthDate, 1), "yyyy-MM")}
+        prevMonthKey={isValidMonthKey(shiftMonthKey(monthKey, -1)) ? shiftMonthKey(monthKey, -1) : null}
+        nextMonthKey={isValidMonthKey(shiftMonthKey(monthKey, 1)) ? shiftMonthKey(monthKey, 1) : null}
         days={snapshot.days}
         sectionLabel={messages.calendar.sectionLabel}
         weekLabels={messages.calendar.weekLabels}

@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { env } from "@/lib/env";
+import { shouldUseSecureCookies } from "@/lib/server/cookies";
 import {
-  createSessionCookieValue,
+  createSession,
+  credentialsMatch,
   SESSION_COOKIE_NAME,
   SESSION_MAX_AGE,
-} from "@/lib/server/auth";
-import { shouldUseSecureCookies } from "@/lib/server/cookies";
+} from "@/lib/server/session";
 
 const loginSchema = z.object({
   username: z.string().min(1),
@@ -24,20 +24,19 @@ export async function POST(request: Request) {
 
   const { username, password } = parsed.data;
 
-  if (username !== env.AUTH_USERNAME || password !== env.AUTH_PASSWORD) {
+  if (!credentialsMatch(username, password)) {
     return NextResponse.json({ message: "Incorrect username or password." }, { status: 401 });
   }
 
-  const token = await createSessionCookieValue(username);
+  const token = await createSession(username);
   const response = NextResponse.json({ success: true });
-  const secure = shouldUseSecureCookies(request);
 
   response.cookies.set({
     name: SESSION_COOKIE_NAME,
     value: token,
     httpOnly: true,
     sameSite: "lax",
-    secure,
+    secure: shouldUseSecureCookies(request),
     path: "/",
     maxAge: SESSION_MAX_AGE,
   });

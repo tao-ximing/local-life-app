@@ -1,3 +1,11 @@
+-- Idempotent DDL + seed-if-empty only. Runs on every app start via db/migrate.mjs.
+-- One-time data changes (UPDATE/DELETE of existing rows) belong in db/migrations/.
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  name TEXT PRIMARY KEY,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS profiles (
   id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   nickname TEXT NOT NULL,
@@ -91,26 +99,12 @@ CREATE TABLE IF NOT EXISTS fitness_exercises (
 CREATE INDEX IF NOT EXISTS fitness_exercises_record_date_idx
   ON fitness_exercises(record_date);
 
-ALTER TABLE fitness_exercises ADD COLUMN IF NOT EXISTS exercise_type TEXT NOT NULL DEFAULT 'strength';
+-- Added nullable on purpose: on a database that predates this column, legacy rows
+-- stay NULL so db/migrations/001 can classify them (cardio vs strength) before
+-- the default and NOT NULL are applied.
+ALTER TABLE fitness_exercises ADD COLUMN IF NOT EXISTS exercise_type TEXT;
 ALTER TABLE fitness_exercises ADD COLUMN IF NOT EXISTS weight_kg TEXT;
 ALTER TABLE fitness_exercises ADD COLUMN IF NOT EXISTS duration_seconds INTEGER;
-
-UPDATE fitness_exercises
-SET exercise_type = CASE
-  WHEN COALESCE(duration_minutes, 0) > 0
-    AND repetitions IS NULL
-    AND sets IS NULL
-    THEN 'cardio'
-  ELSE 'strength'
-END
-WHERE exercise_type IS NULL
-   OR exercise_type NOT IN ('cardio', 'strength')
-   OR (
-     exercise_type = 'strength'
-     AND COALESCE(duration_minutes, 0) > 0
-     AND repetitions IS NULL
-     AND sets IS NULL
-   );
 
 CREATE TABLE IF NOT EXISTS fitness_calorie_formulas (
   normalized_name TEXT NOT NULL,
@@ -168,6 +162,34 @@ ALTER TABLE uploaded_files ADD COLUMN IF NOT EXISTS bucket TEXT NOT NULL DEFAULT
 ALTER TABLE uploaded_files ADD COLUMN IF NOT EXISTS record_date DATE;
 ALTER TABLE uploaded_files ADD COLUMN IF NOT EXISTS entry_type TEXT;
 
+CREATE TABLE IF NOT EXISTS global_todo_state (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  version BIGINT NOT NULL DEFAULT 0
+);
+
+-- Fingerprint of the credentials the current sessions were issued under. When
+-- AUTH_USERNAME / AUTH_PASSWORD change, every session is deleted (see
+-- lib/server/session.ts), so restoring old credentials cannot revive them.
+CREATE TABLE IF NOT EXISTS auth_state (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  credential_fp TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  token_hash TEXT PRIMARY KEY,
+  username TEXT NOT NULL,
+  credential_fp TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS auth_sessions_expires_at_idx
+  ON auth_sessions(expires_at);
+
+CREATE INDEX IF NOT EXISTS uploaded_files_entry_idx
+  ON uploaded_files(record_date, entry_type)
+  WHERE bucket = 'entry';
+
 INSERT INTO profiles (id, nickname, birthday, height_cm, weight_kg, city)
 SELECT 1, 'Mori', DATE '1996-09-12', 164, 54.5, 'Melbourne'
 WHERE NOT EXISTS (SELECT 1 FROM profiles WHERE id = 1);
@@ -176,17 +198,6 @@ INSERT INTO cycle_settings (id, cycle_length, period_length, last_period_start)
 SELECT 1, 28, 5, CURRENT_DATE - INTERVAL '9 days'
 WHERE NOT EXISTS (SELECT 1 FROM cycle_settings WHERE id = 1);
 
-DELETE FROM todo_items WHERE id IN ('seed-todo-1', 'seed-todo-2', 'seed-todo-3');
-
-DELETE FROM plant_journals
-WHERE plant_name = 'Balcony Tomato'
-  AND stage = 'Sprouting'
-  AND actions = '["Watered","Rotated Pot"]'::jsonb
-  AND notes = 'New leaves opened after the morning sun. Soil still holds moisture well.';
-
-DELETE FROM diet_logs
-WHERE breakfast = 'Greek yogurt, blueberries, warm tea'
-  AND lunch = 'Chicken salad with avocado'
-  AND dinner = 'Miso soup, rice, sauteed greens'
-  AND snacks = 'Almonds and an apple'
-  AND notes = 'Ate a little earlier than usual and felt lighter.';
+INSERT INTO global_todo_state (id, version)
+SELECT 1, 0
+WHERE NOT EXISTS (SELECT 1 FROM global_todo_state WHERE id = 1);

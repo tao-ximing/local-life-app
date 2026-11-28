@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Download, Eye, FileUp, Trash2 } from "lucide-react";
 
 import { useLanguage } from "@/components/providers/language-provider";
+import { uploadBatch } from "@/lib/upload-limits";
 import { formatFileDate } from "@/lib/i18n";
 import type { UploadedFileItem } from "@/lib/types";
 import { formatFileSize } from "@/lib/utils";
@@ -33,20 +34,16 @@ export function FilesManager({ initialFiles }: { initialFiles: UploadedFileItem[
 
     setError("");
     setIsPending(true);
-    const formData = new FormData();
-
-    Array.from(event.target.files).forEach((file) => {
-      formData.append("files", file);
-    });
 
     try {
-      const response = await fetch("/api/files", {
-        method: "POST",
-        body: formData,
-      });
+      const result = await uploadBatch("/api/files", "files", Array.from(event.target.files), false);
 
-      if (!response.ok) {
-        setError(messages.files.uploadError);
+      if (!result.ok) {
+        setError(`${messages.files.uploadError} ${result.message}`);
+
+        // Some files may have been saved (or the one in flight); show the real state.
+        await refreshFiles().catch(() => undefined);
+
         return;
       }
 

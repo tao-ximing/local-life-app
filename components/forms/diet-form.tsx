@@ -2,7 +2,7 @@
 
 import { Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 
 import { ImageUploader } from "@/components/image-uploader";
 import { useLanguage } from "@/components/providers/language-provider";
@@ -57,8 +57,12 @@ export function DietForm({
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
   const [isEstimating, setIsEstimating] = useState(false);
+  // Bumped on every edit that affects the estimate. A response for an older
+  // revision is discarded so it can't overwrite edits made while waiting.
+  const revisionRef = useRef(0);
 
   function updateFormField(field: keyof typeof form, value: string) {
+    revisionRef.current += 1;
     setEstimate(null);
     setForm((current) => ({ ...current, [field]: value }));
   }
@@ -67,6 +71,7 @@ export function DietForm({
     setError("");
     setEstimate(null);
     setIsEstimating(true);
+    const revision = revisionRef.current;
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), ESTIMATE_REQUEST_TIMEOUT_MS);
 
@@ -87,6 +92,12 @@ export function DietForm({
       }
 
       const payload = (await response.json()) as { estimate: CalorieEstimate };
+
+      if (revision !== revisionRef.current) {
+        setError(messages.diet.estimateStale);
+        return;
+      }
+
       setEstimate(payload.estimate);
     } catch {
       setEstimate(null);
@@ -174,6 +185,9 @@ export function DietForm({
             {estimate?.summary ? (
               <p className="mt-2 text-xs leading-5 text-[var(--app-muted)]">{estimate.summary}</p>
             ) : null}
+            {!estimate ? (
+              <p className="mt-2 text-xs leading-5 text-[var(--app-muted)]">{messages.diet.estimatePrivacy}</p>
+            ) : null}
           </div>
           {!estimate ? (
             <button
@@ -203,7 +217,7 @@ export function DietForm({
 
       <button
         type="submit"
-        disabled={isPending}
+        disabled={isPending || isEstimating}
         className="soft-ring w-full rounded-2xl bg-[var(--app-primary)] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[var(--app-primary-deep)] disabled:opacity-70"
       >
         {isPending ? messages.diet.saving : messages.diet.save}

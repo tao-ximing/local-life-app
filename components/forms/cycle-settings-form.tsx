@@ -1,6 +1,6 @@
 "use client";
 
-import { format, formatDistanceToNowStrict, parseISO } from "date-fns";
+import { formatDistanceToNowStrict, parseISO } from "date-fns";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { PencilLine, Trash2 } from "lucide-react";
@@ -9,9 +9,10 @@ import { PeriodRangePicker } from "@/components/period-range-picker";
 import { useLanguage } from "@/components/providers/language-provider";
 import { formatShortDate, getDateLocale } from "@/lib/i18n";
 import type { CycleSettings, PeriodLog } from "@/lib/types";
+import { todayKey } from "@/lib/date";
 
 function getTodayDateKey() {
-  return format(new Date(), "yyyy-MM-dd");
+  return todayKey();
 }
 
 function createHistoryDraft() {

@@ -2,22 +2,51 @@
 
 import { Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 
 import { useLanguage } from "@/components/providers/language-provider";
 import type { TodoItem } from "@/lib/types";
 
-export function TodoForm({ initialItems }: { initialItems: TodoItem[] }) {
+// Every new row gets a fresh UUID so it can never collide with a stored id.
+function newTodoId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function emptyItem(sortOrder: number): TodoItem {
+  return { id: newTodoId(), title: "", details: "", completed: false, sortOrder };
+}
+
+export function TodoForm({ initialItems, initialVersion }: { initialItems: TodoItem[]; initialVersion: number }) {
   const router = useRouter();
   const { messages } = useLanguage();
-  const [draftIndex, setDraftIndex] = useState(1);
-  const [items, setItems] = useState(() =>
-    initialItems.length > 0
-      ? initialItems
-      : [{ id: "draft-todo-0", title: "", details: "", completed: false, sortOrder: 0 }],
-  );
+  const [items, setItems] = useState<TodoItem[]>(() => (initialItems.length > 0 ? initialItems : [emptyItem(0)]));
+  const [version, setVersion] = useState(initialVersion);
   const [error, setError] = useState("");
+  // Newer list from another device, held until the user chooses to load it.
+  const [serverState, setServerState] = useState<{ todos: TodoItem[]; version: number } | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false); // synchronous guard against double taps
   const [isPending, startTransition] = useTransition();
+
+  function loadServerState() {
+    if (!serverState) {
+      return;
+    }
+
+    setItems(serverState.todos.length > 0 ? serverState.todos : [emptyItem(0)]);
+    setVersion(serverState.version);
+    setServerState(null);
+    setError("");
+  }
 
   function updateItem(id: string, nextValue: Partial<TodoItem>) {
     setItems((current) =>
@@ -26,42 +55,65 @@ export function TodoForm({ initialItems }: { initialItems: TodoItem[] }) {
   }
 
   function addItem() {
-    const nextId = `draft-todo-${draftIndex}`;
-    setItems((current) => [
-      ...current,
-      { id: nextId, title: "", details: "", completed: false, sortOrder: current.length },
-    ]);
-    setDraftIndex((current) => current + 1);
+    setItems((current) => [...current, emptyItem(current.length)]);
   }
 
   function removeItem(id: string) {
     setItems((current) => {
       const nextItems = current.filter((item) => item.id !== id);
-      return nextItems.length > 0
-        ? nextItems
-        : [{ id: "draft-todo-fallback", title: "", details: "", completed: false, sortOrder: 0 }];
+      return nextItems.length > 0 ? nextItems : [emptyItem(0)];
     });
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
 
+    if (savingRef.current) {
+      return;
+    }
+
+    savingRef.current = true;
+    setError("");
+    setIsSaving(true);
+
+    try {
+      await save();
+    } catch {
+      setError(messages.todo.error);
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
+    }
+  }
+
+  async function save() {
     const response = await fetch("/api/todo", {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        items: items.map((item, index) => ({
+        baseVersion: version,
+        items: items.map((item) => ({
           id: item.id,
           title: item.title,
           details: item.details,
           completed: item.completed,
-          sortOrder: index,
         })),
       }),
     });
+
+    if (response.status === 409) {
+      // Saved elsewhere in the meantime. Keep the local draft; let the user decide.
+      const payload = (await response.json().catch(() => null)) as { todos?: TodoItem[]; version?: number } | null;
+
+      if (payload?.todos && typeof payload.version === "number") {
+        setServerState({ todos: payload.todos, version: payload.version });
+      }
+
+      setError(messages.todo.conflict);
+      return;
+    }
 
     if (!response.ok) {
       setError(messages.todo.error);
@@ -122,14 +174,27 @@ export function TodoForm({ initialItems }: { initialItems: TodoItem[] }) {
         {messages.todo.addItem}
       </button>
 
-      {error ? <p className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-500">{error}</p> : null}
+      {error ? (
+        <div className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-500">
+          <p>{error}</p>
+          {serverState ? (
+            <button
+              type="button"
+              onClick={loadServerState}
+              className="mt-2 rounded-full bg-white px-3 py-1 text-xs font-medium text-rose-600 ring-1 ring-rose-200"
+            >
+              {messages.todo.loadLatest}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       <button
         type="submit"
-        disabled={isPending}
+        disabled={isPending || isSaving}
         className="soft-ring w-full rounded-2xl bg-[var(--app-primary)] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[var(--app-primary-deep)] disabled:opacity-70"
       >
-        {isPending ? messages.todo.saving : messages.todo.save}
+        {isPending || isSaving ? messages.todo.saving : messages.todo.save}
       </button>
     </form>
   );

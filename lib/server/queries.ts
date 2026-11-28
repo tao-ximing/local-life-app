@@ -1,9 +1,16 @@
-import { format, parse, parseISO } from "date-fns";
+import { format, parseISO } from "date-fns";
 import { randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
 
-import { buildCalendarDays, getCycleAnchorDate, getCycleStatusLabel } from "@/lib/date";
+import {
+  buildCalendarDays,
+  getCalendarGridRange,
+  getCycleAnchorDate,
+  getCycleStatusLabel,
+  todayKey,
+} from "@/lib/date";
 import { formatMonthLabel, type Language } from "@/lib/i18n";
-import { query, withClient } from "@/lib/server/db";
+import { query, type Runner, withClient, withSnapshot, withTransaction } from "@/lib/server/db";
 import type {
   CalorieEstimate,
   CycleSettings,
@@ -51,8 +58,11 @@ function mapEstimate(
   };
 }
 
-async function touchDailyRecord(recordDate: string) {
-  await query(
+// daily_records is only the FK parent for the per-day tables; it is written in
+// the same transaction as the child row. Whether a day "has a record" is decided
+// by ENTRY_KINDS_SQL below, never by the mere presence of a daily_records row.
+async function touchDailyRecord(client: PoolClient, recordDate: string) {
+  await client.query(
     `
       INSERT INTO daily_records (record_date, updated_at)
       VALUES ($1, NOW())
@@ -69,8 +79,7 @@ export async function getProfile(): Promise<Profile> {
     birthday: string | Date | null;
     height_cm: number | null;
     weight_kg: string | null;
-    city: string | null;
-  }>("SELECT nickname, birthday, height_cm, weight_kg, city FROM profiles WHERE id = 1");
+  }>("SELECT nickname, birthday, height_cm, weight_kg FROM profiles WHERE id = 1");
   const row = rows[0];
 
   return {
@@ -78,25 +87,23 @@ export async function getProfile(): Promise<Profile> {
     birthday: row?.birthday ? ensureDateShape(row.birthday) : null,
     heightCm: row?.height_cm ?? null,
     weightKg: row?.weight_kg ? Number(row.weight_kg) : null,
-    city: row?.city ?? "Melbourne",
   };
 }
 
 export async function saveProfile(input: Profile) {
   await query(
     `
-      INSERT INTO profiles (id, nickname, birthday, height_cm, weight_kg, city, updated_at)
-      VALUES (1, $1, $2, $3, $4, $5, NOW())
+      INSERT INTO profiles (id, nickname, birthday, height_cm, weight_kg, updated_at)
+      VALUES (1, $1, $2, $3, $4, NOW())
       ON CONFLICT (id)
       DO UPDATE SET
         nickname = EXCLUDED.nickname,
         birthday = EXCLUDED.birthday,
         height_cm = EXCLUDED.height_cm,
         weight_kg = EXCLUDED.weight_kg,
-        city = EXCLUDED.city,
         updated_at = NOW()
     `,
-    [input.nickname, input.birthday, input.heightCm, input.weightKg, input.city || "Melbourne"],
+    [input.nickname, input.birthday, input.heightCm, input.weightKg],
   );
 }
 
@@ -113,7 +120,17 @@ export async function getCycleSettings(): Promise<CycleSettings> {
     periodLength: row?.period_length ?? 5,
     lastPeriodStart: row?.last_period_start
       ? ensureDateShape(row.last_period_start)
-      : format(new Date(), "yyyy-MM-dd"),
+      : todayKey(),
+  };
+}
+
+/** Cycle settings with the anchor replaced by the latest recorded period, if any. */
+export async function getEffectiveCycleSettings() {
+  const [cycleSettings, periodLogs] = await Promise.all([getCycleSettings(), listPeriodLogs()]);
+
+  return {
+    settings: { ...cycleSettings, lastPeriodStart: getCycleAnchorDate(cycleSettings, periodLogs) },
+    periodLogs,
   };
 }
 
@@ -197,6 +214,10 @@ export async function updatePeriodLog(id: string, input: Pick<PeriodLog, "startD
   );
   const row = rows[0];
 
+  if (!row) {
+    return null;
+  }
+
   return {
     id: row.id,
     startDate: ensureDateShape(row.start_date),
@@ -209,40 +230,81 @@ export async function deletePeriodLog(id: string) {
   await query("DELETE FROM period_logs WHERE id = $1", [id]);
 }
 
-export async function getCalendarSnapshot(monthKey: string, lang: Language = "en") {
-  const [cycleSettings, periodLogs] = await Promise.all([getCycleSettings(), listPeriodLogs()]);
-  const monthStart = parse(`${monthKey}-01`, "yyyy-MM-dd", new Date());
-  const monthEnd = format(new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0), "yyyy-MM-dd");
-  const { rows } = await query<{ record_date: string | Date }>(
+// The single definition of "this day has a record", per entry type:
+//   content – diary title/content/mood/tags, any diet field, fitness summary/notes
+//             or at least one exercise (text counts only if it has a non-space char)
+//   media   – an entry photo attached to that type
+// Calendar dots, the daily aggregate and export all derive from this query.
+const ENTRY_KINDS_SQL = `
+  SELECT record_date, 'diary' AS kind, 'content' AS source FROM diary_entries
+  WHERE record_date BETWEEN $1 AND $2
+    AND (
+      title ~ '\\S' OR content ~ '\\S' OR mood ~ '\\S'
+      OR (jsonb_typeof(status_tags) = 'array' AND jsonb_array_length(status_tags) > 0)
+    )
+  UNION
+  SELECT record_date, 'diet', 'content' FROM diet_logs
+  WHERE record_date BETWEEN $1 AND $2
+    AND (breakfast ~ '\\S' OR lunch ~ '\\S' OR dinner ~ '\\S' OR snacks ~ '\\S' OR notes ~ '\\S')
+  UNION
+  SELECT record_date, 'fitness', 'content' FROM fitness_logs
+  WHERE record_date BETWEEN $1 AND $2 AND (summary ~ '\\S' OR notes ~ '\\S')
+  UNION
+  SELECT record_date, 'fitness', 'content' FROM fitness_exercises
+  WHERE record_date BETWEEN $1 AND $2
+  UNION
+  SELECT record_date, entry_type, 'media' FROM uploaded_files
+  WHERE bucket = 'entry' AND record_date BETWEEN $1 AND $2
+`;
+
+const ALL_ENTRY_TYPES: EntryType[] = ["diary", "diet", "fitness"];
+
+export async function listEntryDates(
+  from: string,
+  to: string,
+  kinds: EntryType[] = ALL_ENTRY_TYPES,
+  run: Runner = query,
+) {
+  const { rows } = await run<{ record_date: string | Date }>(
     `
-      SELECT record_date
-      FROM daily_records
-      WHERE record_date BETWEEN $1 AND $2
+      SELECT DISTINCT record_date
+      FROM (${ENTRY_KINDS_SQL}) AS entry_kinds
+      WHERE kind = ANY($3::text[])
       ORDER BY record_date ASC
     `,
-    [format(monthStart, "yyyy-MM-dd"), monthEnd],
+    [from, to, kinds],
   );
-  const effectiveCycleSettings = {
-    ...cycleSettings,
-    lastPeriodStart: getCycleAnchorDate(cycleSettings, periodLogs),
-  };
+
+  return rows.map((row) => ensureDateShape(row.record_date));
+}
+
+async function getContentKinds(recordDate: string, run: Runner = query) {
+  const { rows } = await run<{ kind: EntryType }>(
+    `SELECT DISTINCT kind FROM (${ENTRY_KINDS_SQL}) AS entry_kinds WHERE source = 'content'`,
+    [recordDate, recordDate],
+  );
+
+  return new Set(rows.map((row) => row.kind));
+}
+
+export async function getCalendarSnapshot(monthKey: string, lang: Language = "en") {
+  const [{ settings, periodLogs }, grid] = await Promise.all([
+    getEffectiveCycleSettings(),
+    Promise.resolve(getCalendarGridRange(monthKey)),
+  ]);
+  const markedDates = await listEntryDates(grid.start, grid.end);
 
   return {
     monthKey,
-    monthLabel: formatMonthLabel(monthStart, lang),
-    cycleSettings: effectiveCycleSettings,
-    cycleStatus: getCycleStatusLabel(effectiveCycleSettings, lang),
-    days: buildCalendarDays(
-      monthKey,
-      rows.map((row) => ensureDateShape(row.record_date)),
-      effectiveCycleSettings,
-      periodLogs,
-    ),
+    monthLabel: formatMonthLabel(parseISO(`${monthKey}-01`), lang),
+    cycleSettings: settings,
+    cycleStatus: getCycleStatusLabel(settings, lang),
+    days: buildCalendarDays(monthKey, markedDates, settings, periodLogs),
   };
 }
 
-export async function getDiary(recordDate: string): Promise<DiaryEntry | null> {
-  const { rows } = await query<{
+export async function getDiary(recordDate: string, run: Runner = query): Promise<DiaryEntry | null> {
+  const { rows } = await run<{
     record_date: string | Date;
     title: string;
     content: string;
@@ -275,25 +337,27 @@ export async function saveDiary(
   recordDate: string,
   input: Pick<DiaryEntry, "title" | "content" | "mood" | "tags">,
 ) {
-  await touchDailyRecord(recordDate);
-  await query(
-    `
-      INSERT INTO diary_entries (record_date, title, content, mood, status_tags, updated_at)
-      VALUES ($1, $2, $3, $4, $5::jsonb, NOW())
-      ON CONFLICT (record_date)
-      DO UPDATE SET
-        title = EXCLUDED.title,
-        content = EXCLUDED.content,
-        mood = EXCLUDED.mood,
-        status_tags = EXCLUDED.status_tags,
-        updated_at = NOW()
-    `,
-    [recordDate, input.title, input.content, input.mood, JSON.stringify(input.tags)],
-  );
+  await withTransaction(async (client) => {
+    await touchDailyRecord(client, recordDate);
+    await client.query(
+      `
+        INSERT INTO diary_entries (record_date, title, content, mood, status_tags, updated_at)
+        VALUES ($1, $2, $3, $4, $5::jsonb, NOW())
+        ON CONFLICT (record_date)
+        DO UPDATE SET
+          title = EXCLUDED.title,
+          content = EXCLUDED.content,
+          mood = EXCLUDED.mood,
+          status_tags = EXCLUDED.status_tags,
+          updated_at = NOW()
+      `,
+      [recordDate, input.title, input.content, input.mood, JSON.stringify(input.tags)],
+    );
+  });
 }
 
-export async function getDiet(recordDate: string): Promise<DietLog | null> {
-  const { rows } = await query<{
+export async function getDiet(recordDate: string, run: Runner = query): Promise<DietLog | null> {
+  const { rows } = await run<{
     record_date: string | Date;
     breakfast: string;
     lunch: string;
@@ -351,57 +415,59 @@ export async function saveDiet(
   recordDate: string,
   input: Omit<DietLog, "recordDate">,
 ) {
-  await touchDailyRecord(recordDate);
-  await query(
-    `
-      INSERT INTO diet_logs (
-        record_date,
-        breakfast,
-        lunch,
-        dinner,
-        snacks,
-        notes,
-        calorie_low,
-        calorie_high,
-        calorie_summary,
-        calorie_method,
-        calorie_updated_at,
-        updated_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
-      ON CONFLICT (record_date)
-      DO UPDATE SET
-        breakfast = EXCLUDED.breakfast,
-        lunch = EXCLUDED.lunch,
-        dinner = EXCLUDED.dinner,
-        snacks = EXCLUDED.snacks,
-        notes = EXCLUDED.notes,
-        calorie_low = EXCLUDED.calorie_low,
-        calorie_high = EXCLUDED.calorie_high,
-        calorie_summary = EXCLUDED.calorie_summary,
-        calorie_method = EXCLUDED.calorie_method,
-        calorie_updated_at = EXCLUDED.calorie_updated_at,
-        updated_at = NOW()
-    `,
-    [
-      recordDate,
-      input.breakfast,
-      input.lunch,
-      input.dinner,
-      input.snacks,
-      input.notes,
-      input.calorieEstimate?.low ?? null,
-      input.calorieEstimate?.high ?? null,
-      input.calorieEstimate?.summary ?? "",
-      input.calorieEstimate?.method ?? null,
-      input.calorieEstimate ? new Date() : null,
-    ],
-  );
+  await withTransaction(async (client) => {
+    await touchDailyRecord(client, recordDate);
+    await client.query(
+      `
+        INSERT INTO diet_logs (
+          record_date,
+          breakfast,
+          lunch,
+          dinner,
+          snacks,
+          notes,
+          calorie_low,
+          calorie_high,
+          calorie_summary,
+          calorie_method,
+          calorie_updated_at,
+          updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+        ON CONFLICT (record_date)
+        DO UPDATE SET
+          breakfast = EXCLUDED.breakfast,
+          lunch = EXCLUDED.lunch,
+          dinner = EXCLUDED.dinner,
+          snacks = EXCLUDED.snacks,
+          notes = EXCLUDED.notes,
+          calorie_low = EXCLUDED.calorie_low,
+          calorie_high = EXCLUDED.calorie_high,
+          calorie_summary = EXCLUDED.calorie_summary,
+          calorie_method = EXCLUDED.calorie_method,
+          calorie_updated_at = EXCLUDED.calorie_updated_at,
+          updated_at = NOW()
+      `,
+      [
+        recordDate,
+        input.breakfast,
+        input.lunch,
+        input.dinner,
+        input.snacks,
+        input.notes,
+        input.calorieEstimate?.low ?? null,
+        input.calorieEstimate?.high ?? null,
+        input.calorieEstimate?.summary ?? "",
+        input.calorieEstimate?.method ?? null,
+        input.calorieEstimate ? new Date() : null,
+      ],
+    );
+  });
 }
 
-export async function getFitness(recordDate: string): Promise<FitnessLog | null> {
+export async function getFitness(recordDate: string, run: Runner = query): Promise<FitnessLog | null> {
   const [logResult, exerciseResult] = await Promise.all([
-    query<{
+    run<{
       record_date: string | Date;
       summary: string;
       notes: string;
@@ -426,7 +492,7 @@ export async function getFitness(recordDate: string): Promise<FitnessLog | null>
       `,
       [recordDate],
     ),
-    query<{
+    run<{
       id: string;
       name: string;
       exercise_type: FitnessExerciseType | null;
@@ -486,12 +552,11 @@ export async function saveFitness(
   recordDate: string,
   input: Omit<FitnessLog, "recordDate">,
 ) {
-  await touchDailyRecord(recordDate);
-
   await withClient(async (client) => {
     await client.query("BEGIN");
 
     try {
+      await touchDailyRecord(client, recordDate);
       await client.query(
         `
           INSERT INTO fitness_logs (
@@ -704,108 +769,167 @@ export async function saveFitnessCalorieFormulas(formulas: FitnessCalorieFormula
   });
 }
 
-export async function getGlobalTodos(): Promise<TodoItem[]> {
-  const { rows } = await query<{
-    id: string;
-    title: string;
-    details: string;
-    completed: boolean;
-    sort_order: number;
-  }>(
+/** List and version come from one statement, so they always belong to the same snapshot. */
+export async function getGlobalTodos(): Promise<{ todos: TodoItem[]; version: number }> {
+  const { rows } = await query<{ version: string | null; items: TodoItem[] }>(
     `
-      SELECT id, title, details, completed, sort_order
-      FROM global_todo_items
-      ORDER BY sort_order ASC, created_at ASC
+      SELECT
+        (SELECT version FROM global_todo_state WHERE id = 1) AS version,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'id', id,
+                'title', title,
+                'details', details,
+                'completed', completed,
+                'sortOrder', sort_order
+              )
+              ORDER BY sort_order ASC, created_at ASC
+            )
+            FROM global_todo_items
+          ),
+          '[]'::json
+        ) AS items
     `,
   );
 
-  return rows.map((row) => ({
-    id: row.id,
-    title: row.title,
-    details: row.details,
-    completed: row.completed,
-    sortOrder: row.sort_order,
-  }));
+  return { todos: rows[0]?.items ?? [], version: Number(rows[0]?.version ?? 0) };
 }
 
-export async function saveGlobalTodos(items: Array<Pick<TodoItem, "id" | "title" | "details" | "completed">>) {
-  await withClient(async (client) => {
-    await client.query("BEGIN");
+export class TodoVersionConflictError extends Error {
+  constructor() {
+    super("The todo list was changed elsewhere.");
+  }
+}
 
-    try {
-      await client.query("DELETE FROM global_todo_items");
+/**
+ * Replaces the whole list, but only if nobody saved since `baseVersion` was read
+ * (optimistic concurrency). Throws TodoVersionConflictError otherwise.
+ */
+export async function saveGlobalTodos(
+  items: Array<Pick<TodoItem, "id" | "title" | "details" | "completed">>,
+  baseVersion: number,
+) {
+  return withTransaction(async (client) => {
+    const { rows } = await client.query<{ version: string }>(
+      "SELECT version FROM global_todo_state WHERE id = 1 FOR UPDATE",
+    );
 
-      for (const [index, item] of items.entries()) {
-        if (!item.title.trim() && !item.details.trim()) {
-          continue;
-        }
+    if (Number(rows[0]?.version ?? 0) !== baseVersion) {
+      throw new TodoVersionConflictError();
+    }
 
-        await client.query(
-          `
-            INSERT INTO global_todo_items (id, title, details, completed, sort_order, updated_at)
-            VALUES ($1, $2, $3, $4, $5, NOW())
-          `,
-          [item.id || randomUUID(), item.title.trim(), item.details.trim(), item.completed, index],
-        );
+    await client.query("DELETE FROM global_todo_items");
+
+    let sortOrder = 0;
+
+    for (const item of items) {
+      if (!item.title.trim() && !item.details.trim()) {
+        continue;
       }
 
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
+      await client.query(
+        `
+          INSERT INTO global_todo_items (id, title, details, completed, sort_order, updated_at)
+          VALUES ($1, $2, $3, $4, $5, NOW())
+        `,
+        [item.id, item.title.trim(), item.details.trim(), item.completed, sortOrder],
+      );
+      sortOrder += 1;
     }
+
+    const next = await client.query<{ version: string }>(
+      "UPDATE global_todo_state SET version = version + 1 WHERE id = 1 RETURNING version",
+    );
+
+    return Number(next.rows[0].version);
   });
 }
 
-export async function getDailyRecord(recordDate: string): Promise<DailyRecordDetail> {
-  const [diary, diet, fitness] = await Promise.all([
-    getDiary(recordDate),
-    getDiet(recordDate),
-    getFitness(recordDate),
-  ]);
+async function countEntryMedia(recordDate: string, run: Runner = query) {
+  const { rows } = await run<{ entry_type: EntryType; count: string }>(
+    `
+      SELECT entry_type, COUNT(*) AS count
+      FROM uploaded_files
+      WHERE bucket = 'entry' AND record_date = $1
+      GROUP BY entry_type
+    `,
+    [recordDate],
+  );
+  const counts: Record<EntryType, number> = { diary: 0, diet: 0, fitness: 0 };
+
+  for (const row of rows) {
+    counts[row.entry_type] = Number(row.count);
+  }
+
+  return counts;
+}
+
+/** Entries without content (per ENTRY_KINDS_SQL) are reported as null. */
+async function readDailyRecord(run: Runner, recordDate: string): Promise<DailyRecordDetail> {
+  // Sequential on purpose: one snapshot client, queries are serialized anyway.
+  const diary = await getDiary(recordDate, run);
+  const diet = await getDiet(recordDate, run);
+  const fitness = await getFitness(recordDate, run);
+  const mediaCounts = await countEntryMedia(recordDate, run);
+  const contentKinds = await getContentKinds(recordDate, run);
 
   return {
     date: recordDate,
-    diary,
-    diet,
-    fitness,
+    diary: contentKinds.has("diary") ? diary : null,
+    diet: contentKinds.has("diet") ? diet : null,
+    fitness: contentKinds.has("fitness") ? fitness : null,
+    mediaCounts,
   };
 }
 
+export async function getDailyRecord(recordDate: string) {
+  return withSnapshot((run) => readDailyRecord(run, recordDate));
+}
+
+/** Days with included content or included photos; excluded types are nulled and their photo counts zeroed. */
 export async function exportDailyRecords(
   from: string,
   to: string,
-  include: { diary: boolean; diet: boolean; fitness: boolean },
+  include: Record<EntryType, boolean>,
 ): Promise<DailyRecordDetail[]> {
-  const { rows } = await query<{ record_date: string | Date }>(
-    `
-      SELECT record_date
-      FROM daily_records
-      WHERE record_date BETWEEN $1 AND $2
-      ORDER BY record_date ASC
-    `,
-    [from, to],
-  );
+  const kinds = ALL_ENTRY_TYPES.filter((kind) => include[kind]);
 
-  const results: DailyRecordDetail[] = [];
-
-  for (const row of rows) {
-    const date = ensureDateShape(row.record_date);
-    const [diary, diet, fitness] = await Promise.all([
-      include.diary ? getDiary(date) : Promise.resolve(null),
-      include.diet ? getDiet(date) : Promise.resolve(null),
-      include.fitness ? getFitness(date) : Promise.resolve(null),
-    ]);
-
-    if (diary || diet || fitness) {
-      results.push({ date, diary, diet, fitness });
-    }
+  if (kinds.length === 0) {
+    return [];
   }
 
-  return results;
+  // One snapshot for the date selection and every day's data.
+  return withSnapshot(async (run) => {
+    const results: DailyRecordDetail[] = [];
+
+    for (const date of await listEntryDates(from, to, kinds, run)) {
+      const record = await readDailyRecord(run, date);
+      const filtered: DailyRecordDetail = {
+        date,
+        diary: include.diary ? record.diary : null,
+        diet: include.diet ? record.diet : null,
+        fitness: include.fitness ? record.fitness : null,
+        mediaCounts: {
+          diary: include.diary ? record.mediaCounts.diary : 0,
+          diet: include.diet ? record.mediaCounts.diet : 0,
+          fitness: include.fitness ? record.mediaCounts.fitness : 0,
+        },
+      };
+      const hasPhotos = Object.values(filtered.mediaCounts).some((count) => count > 0);
+
+      if (filtered.diary || filtered.diet || filtered.fitness || hasPhotos) {
+        results.push(filtered);
+      }
+    }
+
+    return results;
+  });
 }
 
-export async function getWeatherSnapshot(): Promise<WeatherSnapshot | null> {
+/** Latest snapshot for the given city (the cache is keyed by date, so the city must match too). */
+export async function getWeatherSnapshot(city: string): Promise<WeatherSnapshot | null> {
   const { rows } = await query<{
     city: string;
     weather_date: string | Date;
@@ -818,9 +942,11 @@ export async function getWeatherSnapshot(): Promise<WeatherSnapshot | null> {
     `
       SELECT city, weather_date, summary, temperature_low, temperature_high, source, updated_at
       FROM weather_snapshots
+      WHERE city = $1
       ORDER BY weather_date DESC
       LIMIT 1
     `,
+    [city],
   );
   const row = rows[0];
 
@@ -938,42 +1064,6 @@ export async function listEntryMedia(
   }));
 }
 
-export async function saveUploadedFile(
-  input: Omit<UploadedFileItem, "createdAt"> & {
-    bucket?: "files" | "entry";
-    recordDate?: string | null;
-    entryType?: EntryType | null;
-  },
-) {
-  await query(
-    `
-      INSERT INTO uploaded_files (
-        id,
-        original_name,
-        stored_name,
-        relative_path,
-        mime_type,
-        file_size,
-        bucket,
-        record_date,
-        entry_type
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-    `,
-    [
-      input.id,
-      input.originalName,
-      input.storedName,
-      input.relativePath,
-      input.mimeType,
-      input.fileSize,
-      input.bucket ?? "files",
-      input.recordDate ?? null,
-      input.entryType ?? null,
-    ],
-  );
-}
-
 export async function getUploadedFile(id: string): Promise<UploadedFileItem | null> {
   const { rows } = await query<{
     id: string;
@@ -1006,8 +1096,4 @@ export async function getUploadedFile(id: string): Promise<UploadedFileItem | nu
     fileSize: Number(row.file_size),
     createdAt: new Date(row.created_at).toISOString(),
   };
-}
-
-export async function deleteUploadedFile(id: string) {
-  await query("DELETE FROM uploaded_files WHERE id = $1", [id]);
 }

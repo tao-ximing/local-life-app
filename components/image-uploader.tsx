@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
 
 import { useLanguage } from "@/components/providers/language-provider";
+import { uploadBatch } from "@/lib/upload-limits";
 import type { EntryMediaItem, EntryType } from "@/lib/types";
 
 export function ImageUploader({
@@ -40,20 +41,16 @@ export function ImageUploader({
 
     setError("");
     setIsBusy(true);
-    const formData = new FormData();
-
-    Array.from(event.target.files).forEach((file) => {
-      formData.append("images", file);
-    });
 
     try {
-      const response = await fetch(`/api/media/${entryType}/${recordDate}`, {
-        method: "POST",
-        body: formData,
-      });
+      const result = await uploadBatch(`/api/media/${entryType}/${recordDate}`, "images", Array.from(event.target.files), true);
 
-      if (!response.ok) {
-        setError(messages.images.uploadError);
+      if (!result.ok) {
+        setError(`${messages.images.uploadError} ${result.message}`);
+
+        // Some files may have been saved (or the one in flight); show the real state.
+        await refreshItems().catch(() => undefined);
+
         return;
       }
 

@@ -23,8 +23,9 @@
 # misc
 .DS_Store
 *.pem
-.postgres-data/
 uploads/
+# old Windows setup kept a PostgreSQL data dir inside the repo
+.postgres-data/
 
 # debug
 npm-debug.log*
@@ -41,3 +42,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local Claude Code preview config
+.claude/

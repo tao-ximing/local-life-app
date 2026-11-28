@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { useLanguage } from "@/components/providers/language-provider";
+import { safeNextPath } from "@/lib/utils";
 
 export function LoginForm({ nextPath }: { nextPath?: string }) {
   const router = useRouter();
@@ -31,7 +32,7 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
     }
 
     startTransition(() => {
-      router.replace(nextPath || "/calendar");
+      router.replace(safeNextPath(nextPath));
       router.refresh();
     });
   }

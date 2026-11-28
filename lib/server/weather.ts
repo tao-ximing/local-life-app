@@ -1,19 +1,11 @@
-import { env } from "@/lib/env";
+import location from "@/lib/app-location.json";
+import { todayKey } from "@/lib/date";
 import { getWeatherSnapshot, saveWeatherSnapshot } from "@/lib/server/queries";
 import type { WeatherSnapshot } from "@/lib/types";
 
-const WEATHER_CITY = env.WEATHER_CITY || "Melbourne";
-const WEATHER_TIMEZONE = env.WEATHER_TIMEZONE || "Australia/Melbourne";
-const MELBOURNE_COORDS = { latitude: -37.8136, longitude: 144.9631 };
-
-function getTodayInTimezone(timeZone: string) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-}
+// City name, coordinates and timezone all come from lib/app-location.json
+// (also read by scripts/update-weather.mjs), so they cannot drift apart.
+const WEATHER_TIMEOUT_MS = 5000;
 
 function weatherCodeToSummary(code: number, lang: "zh" | "en" = "zh") {
   const map: Record<number, [string, string]> = {
@@ -44,17 +36,18 @@ function weatherCodeToSummary(code: number, lang: "zh" | "en" = "zh") {
 
 export async function fetchWeatherSnapshot(): Promise<WeatherSnapshot> {
   const url = new URL("https://api.open-meteo.com/v1/forecast");
-  url.searchParams.set("latitude", String(MELBOURNE_COORDS.latitude));
-  url.searchParams.set("longitude", String(MELBOURNE_COORDS.longitude));
+  url.searchParams.set("latitude", String(location.latitude));
+  url.searchParams.set("longitude", String(location.longitude));
   url.searchParams.set("daily", "weather_code,temperature_2m_max,temperature_2m_min");
   url.searchParams.set("forecast_days", "1");
-  url.searchParams.set("timezone", WEATHER_TIMEZONE);
+  url.searchParams.set("timezone", location.timezone);
 
   const response = await fetch(url, {
     headers: {
       "User-Agent": "SproutLifeWeather/1.0",
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(WEATHER_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -70,11 +63,11 @@ export async function fetchWeatherSnapshot(): Promise<WeatherSnapshot> {
     };
   };
 
-  const weatherDate = payload.daily?.time?.[0] ?? getTodayInTimezone(WEATHER_TIMEZONE);
+  const weatherDate = payload.daily?.time?.[0] ?? todayKey(location.timezone);
   const summary = weatherCodeToSummary(payload.daily?.weather_code?.[0] ?? 0, "zh");
 
   return {
-    city: WEATHER_CITY,
+    city: location.city,
     weatherDate,
     summary,
     temperatureLow: payload.daily?.temperature_2m_min?.[0] ?? null,
@@ -90,13 +83,21 @@ export async function refreshWeatherSnapshot() {
   return snapshot;
 }
 
+/**
+ * Today's weather, refreshed on demand. If the refresh fails, the latest cached
+ * snapshot is returned; callers must compare weatherDate with today before
+ * presenting it as today's weather.
+ */
 export async function getWeatherForCalendar() {
-  const today = getTodayInTimezone(WEATHER_TIMEZONE);
-  const cached = await getWeatherSnapshot();
+  const today = todayKey(location.timezone);
+  const cached = await getWeatherSnapshot(location.city);
 
   if (cached?.weatherDate === today) {
     return cached;
   }
 
-  return refreshWeatherSnapshot().catch(() => cached);
+  return refreshWeatherSnapshot().catch((error) => {
+    console.error("Weather refresh failed:", error);
+    return cached;
+  });
 }

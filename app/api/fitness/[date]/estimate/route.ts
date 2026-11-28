@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { isValidDateKey } from "@/lib/date";
-import { buildMediaReferences, runGeminiJson } from "@/lib/server/ai";
+import { runGeminiJson } from "@/lib/server/ai";
 import {
   applyFitnessFormula,
   buildFitnessFormulaKey,
@@ -15,7 +15,6 @@ import {
 import {
   getFitnessCalorieFormulas,
   getProfile,
-  listEntryMedia,
   saveFitnessCalorieFormulas,
 } from "@/lib/server/queries";
 import type { FitnessCalorieFormulaInput, FitnessExercise } from "@/lib/types";
@@ -33,6 +32,25 @@ const exerciseSchema = z.object({
   caloriesHigh: z.number().int().nullable(),
 });
 
+const aiFormulaSchema = z.object({
+  formulas: z
+    .array(
+      z.object({
+        id: z.string(),
+        // Bounds keep values plausible and inside the NUMERIC precision of
+        // fitness_calorie_formulas (db/schema.sql).
+        met: z.number().positive().max(25),
+        secondsPerRep: z.number().min(0).max(600).nullable().optional().default(null),
+        restSecondsPerSet: z.number().min(0).max(3600).nullable().optional().default(null),
+        baseMinutes: z.number().min(0).max(240).nullable().optional().default(null),
+        notes: z.string().max(2000).optional().default(""),
+      }),
+    )
+    // An empty list is treated as a failed model so the next one is tried.
+    .min(1),
+  summary: z.string().optional().default(""),
+});
+
 const requestSchema = z.object({
   summary: z.string().default(""),
   notes: z.string().default(""),
@@ -48,9 +66,9 @@ function buildEstimateSummary({
   currentAiUsed: boolean;
   cacheUsed: boolean;
   presetUsed: boolean;
-  aiSummary: string;
+  aiSummary: string | null | undefined;
 }) {
-  if (currentAiUsed && aiSummary.trim()) {
+  if (currentAiUsed && aiSummary?.trim()) {
     return aiSummary.trim();
   }
 
@@ -143,9 +161,8 @@ export async function POST(
   const exercises = parsed.data.exercises.map((exercise) => sanitizeFitnessExercise(exercise));
   const namedExercises = exercises.filter((exercise) => exercise.name);
 
-  const [profile, media, cachedFormulas] = await Promise.all([
+  const [profile, cachedFormulas] = await Promise.all([
     getProfile(),
-    listEntryMedia(date, "fitness"),
     getFitnessCalorieFormulas(
       namedExercises.map((exercise) => ({
         normalizedName: normalizeExerciseName(exercise.name),
@@ -204,18 +221,10 @@ export async function POST(
 
   if (unresolved.length > 0) {
     try {
-      const mediaRefs = buildMediaReferences(new URL(request.url).origin, media);
-      const aiResponse = await runGeminiJson<{
-        formulas: Array<{
-          id: string;
-          met: number;
-          secondsPerRep: number | null;
-          restSecondsPerSet: number | null;
-          baseMinutes: number | null;
-          notes: string;
-        }>;
-        summary: string;
-      }>(`
+      // Privacy: only exercise names, types and numeric parameters are sent.
+      // No birthday, body data, workout notes or photo references leave the server.
+      const aiResponse = await runGeminiJson(
+        `
 Reply with a filled JSON object only. No markdown. No extra text.
 Schema:
 {"formulas":[{"id":"string","met":number,"secondsPerRep":number|null,"restSecondsPerSet":number|null,"baseMinutes":number|null,"notes":"string"}],"summary":"string"}
@@ -226,24 +235,22 @@ Rules:
 - Strength exercises with reps: return met, secondsPerRep (active seconds per rep), restSecondsPerSet, baseMinutes (setup time).
 - Strength exercises with durationSeconds (isometric, e.g. plank): return met. Set secondsPerRep to null (backend uses durationSeconds directly). Still provide restSecondsPerSet and baseMinutes if relevant.
 - Prefer conservative, reusable assumptions over one-off guesses.
-Profile: female, birthday ${profile.birthday ?? "unknown"}, height ${profile.heightCm ?? "unknown"} cm, weight ${profile.weightKg ?? "unknown"} kg.
-Workout summary: ${parsed.data.summary || "none"}
-Workout notes: ${parsed.data.notes || "none"}
 Exercises needing formulas: ${JSON.stringify(
-  unresolved.map((exercise) => ({
-    id: exercise.id,
-    name: exercise.name,
-    exerciseType: exercise.exerciseType,
-    durationMinutes: exercise.durationMinutes,
-    sets: exercise.sets,
-    repetitions: exercise.repetitions,
-    weightKg: exercise.weightKg,
-    durationSeconds: exercise.durationSeconds,
-  })),
-)}
-Optional image references you may ignore: ${JSON.stringify(mediaRefs)}
+          unresolved.map((exercise) => ({
+            id: exercise.id,
+            name: exercise.name,
+            exerciseType: exercise.exerciseType,
+            durationMinutes: exercise.durationMinutes,
+            sets: exercise.sets,
+            repetitions: exercise.repetitions,
+            weightKg: exercise.weightKg,
+            durationSeconds: exercise.durationSeconds,
+          })),
+        )}
 Output the JSON now.
-      `.trim());
+        `.trim(),
+        aiFormulaSchema,
+      );
 
       aiSummary = aiResponse.summary;
 

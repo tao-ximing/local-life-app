@@ -1,9 +1,7 @@
-import { readFile, unlink } from "node:fs/promises";
-import path from "node:path";
-
 import { NextResponse } from "next/server";
 
-import { deleteUploadedFile, getUploadedFile } from "@/lib/server/queries";
+import { getUploadedFile } from "@/lib/server/queries";
+import { buildFileResponse, deleteStoredUpload } from "@/lib/server/uploads";
 
 export async function GET(
   request: Request,
@@ -16,23 +14,10 @@ export async function GET(
     return NextResponse.json({ message: "File not found." }, { status: 404 });
   }
 
-  const absolutePath = path.join(process.cwd(), file.relativePath);
-  const buffer = await readFile(absolutePath).catch(() => null);
+  const download = new URL(request.url).searchParams.get("download") === "1";
+  const response = await buildFileResponse(file, download);
 
-  if (!buffer) {
-    return NextResponse.json({ message: "Stored file is missing." }, { status: 404 });
-  }
-
-  const url = new URL(request.url);
-  const download = url.searchParams.get("download") === "1";
-
-  return new NextResponse(buffer, {
-    headers: {
-      "Content-Type": file.mimeType,
-      "Content-Length": file.fileSize.toString(),
-      "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${encodeURIComponent(file.originalName)}"`,
-    },
-  });
+  return response ?? NextResponse.json({ message: "Stored file is missing." }, { status: 404 });
 }
 
 export async function DELETE(
@@ -46,10 +31,8 @@ export async function DELETE(
     return NextResponse.json({ message: "File not found." }, { status: 404 });
   }
 
-  const absolutePath = path.join(process.cwd(), file.relativePath);
-
-  await unlink(absolutePath).catch(() => null);
-  await deleteUploadedFile(id);
+  // Throws (→ 500, record and file kept) on anything other than "file already gone".
+  await deleteStoredUpload(id, file.storedName);
 
   return NextResponse.json({ success: true });
 }

@@ -1,26 +1,67 @@
-import {
-  addDays,
-  endOfMonth,
-  endOfWeek,
-  format,
-  isSameDay,
-  isSameMonth,
-  parse,
-  parseISO,
-  startOfMonth,
-  startOfWeek,
-} from "date-fns";
-
+import location from "@/lib/app-location.json";
 import { getMessages, type Language } from "@/lib/i18n";
 import type { CalendarDay, CyclePhase, CycleSettings, PeriodLog } from "@/lib/types";
+
+/**
+ * All server-side "what day is it" decisions use this timezone, independent of
+ * the host's TZ. Dates are handled as "yyyy-MM-dd" keys and compared/subtracted
+ * as whole calendar days, so DST transitions never shift a day.
+ */
+export const APP_TIMEZONE = location.timezone;
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function splitKey(key: string) {
+  const [year, month, day] = key.split("-").map(Number);
+  return { year, month, day };
+}
+
+function keyFromUtc(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+/** Calendar-day ordinal of a date key (UTC-based, so DST-free). */
+function dayNumber(key: string) {
+  const { year, month, day } = splitKey(key);
+  return Date.UTC(year, month - 1, day) / MS_PER_DAY;
+}
+
+export function addDaysToKey(key: string, days: number) {
+  const { year, month, day } = splitKey(key);
+  return keyFromUtc(new Date(Date.UTC(year, month - 1, day + days)));
+}
+
+export function diffInCalendarDays(laterKey: string, earlierKey: string) {
+  return dayNumber(laterKey) - dayNumber(earlierKey);
+}
+
+export function todayKey(timeZone = APP_TIMEZONE, now = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+export function currentMonthKey(timeZone = APP_TIMEZONE) {
+  return todayKey(timeZone).slice(0, 7);
+}
+
+// Supported range. Month keys are one year narrower than date keys so that the
+// leading/trailing days of any month grid are themselves valid date keys.
+const MIN_YEAR = 1900;
+const MAX_YEAR = 2299;
 
 export function isValidDateKey(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
   }
 
-  const parsed = parseISO(value);
-  return !Number.isNaN(parsed.getTime()) && format(parsed, "yyyy-MM-dd") === value;
+  const { year, month, day } = splitKey(value);
+  return (
+    year >= MIN_YEAR && year <= MAX_YEAR && keyFromUtc(new Date(Date.UTC(year, month - 1, day))) === value
+  );
 }
 
 export function isValidMonthKey(value: string) {
@@ -28,31 +69,43 @@ export function isValidMonthKey(value: string) {
     return false;
   }
 
-  const parsed = parse(value, "yyyy-MM", new Date());
-  return !Number.isNaN(parsed.getTime()) && format(parsed, "yyyy-MM") === value;
+  const year = Number(value.slice(0, 4));
+  return year > MIN_YEAR && year < MAX_YEAR && isValidDateKey(`${value}-01`);
 }
 
+export function shiftMonthKey(monthKey: string, delta: number) {
+  const { year, month } = splitKey(`${monthKey}-01`);
+  return keyFromUtc(new Date(Date.UTC(year, month - 1 + delta, 1))).slice(0, 7);
+}
+
+/** First and last date keys of the 6-row-or-fewer Sunday-start grid for a month. */
+export function getCalendarGridRange(monthKey: string) {
+  const { year, month } = splitKey(`${monthKey}-01`);
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const last = new Date(Date.UTC(year, month, 0));
+
+  return {
+    start: addDaysToKey(keyFromUtc(first), -first.getUTCDay()),
+    end: addDaysToKey(keyFromUtc(last), 6 - last.getUTCDay()),
+  };
+}
+
+/** The most recent recorded period start wins over the manual setting. */
 export function getCycleAnchorDate(cycleSettings: CycleSettings, periodLogs: PeriodLog[] = []) {
   return periodLogs[0]?.startDate ?? cycleSettings.lastPeriodStart;
 }
 
-export function getRecordedPeriodDates(
-  periodLogs: PeriodLog[],
-  rangeStart?: Date,
-  rangeEnd?: Date,
-) {
+/** Recorded period days, clipped to [rangeStart, rangeEnd] before iterating. */
+export function getRecordedPeriodDates(periodLogs: PeriodLog[], rangeStart: string, rangeEnd: string) {
   const values: string[] = [];
 
   for (const log of periodLogs) {
-    let cursor = parseISO(log.startDate);
-    const end = parseISO(log.endDate);
+    let cursor = log.startDate > rangeStart ? log.startDate : rangeStart;
+    const end = log.endDate < rangeEnd ? log.endDate : rangeEnd;
 
     while (cursor <= end) {
-      if ((!rangeStart || cursor >= rangeStart) && (!rangeEnd || cursor <= rangeEnd)) {
-        values.push(format(cursor, "yyyy-MM-dd"));
-      }
-
-      cursor = addDays(cursor, 1);
+      values.push(cursor);
+      cursor = addDaysToKey(cursor, 1);
     }
   }
 
@@ -61,13 +114,12 @@ export function getRecordedPeriodDates(
 
 export function getCycleStatus(
   cycleSettings: CycleSettings,
-  date = new Date(),
+  dateKey: string = todayKey(),
 ): {
   phase: CyclePhase;
   dayInCycle: number;
 } {
-  const start = parseISO(cycleSettings.lastPeriodStart);
-  const diff = Math.floor((date.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+  const diff = diffInCalendarDays(dateKey, cycleSettings.lastPeriodStart);
   const dayInCycle =
     ((diff % cycleSettings.cycleLength) + cycleSettings.cycleLength) % cycleSettings.cycleLength;
 
@@ -88,40 +140,33 @@ export function getCycleStatus(
   return { phase: "luteal", dayInCycle: dayInCycle + 1 };
 }
 
+/**
+ * @param cycleSettings must already be the effective settings (anchor applied).
+ */
 export function buildCalendarDays(
   monthKey: string,
   markedDates: string[],
   cycleSettings: CycleSettings,
   periodLogs: PeriodLog[] = [],
+  today: string = todayKey(),
 ) {
-  const monthDate = parse(`${monthKey}-01`, "yyyy-MM-dd", new Date());
-  const gridStart = startOfWeek(startOfMonth(monthDate), { weekStartsOn: 0 });
-  const gridEnd = endOfWeek(endOfMonth(monthDate), { weekStartsOn: 0 });
+  const { start, end } = getCalendarGridRange(monthKey);
   const markedSet = new Set(markedDates);
-  const effectiveSettings = {
-    ...cycleSettings,
-    lastPeriodStart: getCycleAnchorDate(cycleSettings, periodLogs),
-  };
-  const recordedPeriodDates = new Set(getRecordedPeriodDates(periodLogs, gridStart, gridEnd));
+  const recordedPeriodDates = new Set(getRecordedPeriodDates(periodLogs, start, end));
   const days: CalendarDay[] = [];
-  let cursor = gridStart;
 
-  while (cursor <= gridEnd) {
-    const key = format(cursor, "yyyy-MM-dd");
-    const isRecordedPeriod = recordedPeriodDates.has(key);
-    const cycleStatus = getCycleStatus(effectiveSettings, cursor);
+  for (let cursor = start; cursor <= end; cursor = addDaysToKey(cursor, 1)) {
+    const isRecordedPeriod = recordedPeriodDates.has(cursor);
 
     days.push({
-      date: key,
-      label: format(cursor, "d"),
-      isCurrentMonth: isSameMonth(cursor, monthDate),
-      isToday: isSameDay(cursor, new Date()),
-      hasEntry: markedSet.has(key),
-      cyclePhase: isRecordedPeriod ? "menstrual" : cycleStatus.phase,
+      date: cursor,
+      label: String(splitKey(cursor).day),
+      isCurrentMonth: cursor.startsWith(monthKey),
+      isToday: cursor === today,
+      hasEntry: markedSet.has(cursor),
+      cyclePhase: isRecordedPeriod ? "menstrual" : getCycleStatus(cycleSettings, cursor).phase,
       isRecordedPeriod,
     });
-
-    cursor = addDays(cursor, 1);
   }
 
   return days;
@@ -130,9 +175,9 @@ export function buildCalendarDays(
 export function getCycleStatusLabel(
   cycleSettings: CycleSettings,
   lang: Language = "en",
-  date = new Date(),
+  dateKey: string = todayKey(),
 ) {
-  const status = getCycleStatus(cycleSettings, date);
+  const status = getCycleStatus(cycleSettings, dateKey);
   const messages = getMessages(lang);
   const phaseLabel = messages.cycle.phases[status.phase];
 

@@ -18,6 +18,7 @@ import { useState } from "react";
 import { useLanguage } from "@/components/providers/language-provider";
 import { formatMonthLabel, formatShortDate } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { todayKey } from "@/lib/date";
 
 export function PeriodRangePicker({
   value,
@@ -27,7 +28,7 @@ export function PeriodRangePicker({
   onChange: (nextValue: { startDate: string; endDate: string }) => void;
 }) {
   const { lang, messages } = useLanguage();
-  const [currentMonth, setCurrentMonth] = useState(() => startOfMonth(new Date()));
+  const [currentMonth, setCurrentMonth] = useState(() => startOfMonth(parseISO(todayKey())));
   const [selectingEdge, setSelectingEdge] = useState<"start" | "end">("start");
   const monthStart = startOfMonth(currentMonth);
   const gridStart = startOfWeek(monthStart, { weekStartsOn: 0 });
@@ -61,9 +62,9 @@ export function PeriodRangePicker({
   }
 
   function resetSelection() {
-    const today = format(new Date(), "yyyy-MM-dd");
+    const today = todayKey();
     onChange({ startDate: today, endDate: today });
-    setCurrentMonth(startOfMonth(new Date()));
+    setCurrentMonth(startOfMonth(parseISO(today)));
     setSelectingEdge("start");
   }
 
@@ -123,7 +124,7 @@ export function PeriodRangePicker({
           const isStart = isSameDay(day, startDate);
           const isEnd = isSameDay(day, endDate);
           const isInRange = day >= startDate && day <= endDate;
-          const isToday = isSameDay(day, new Date());
+          const isToday = format(day, "yyyy-MM-dd") === todayKey();
 
           return (
             <button

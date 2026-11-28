@@ -6,13 +6,13 @@ import { PageHeader } from "@/components/page-header";
 import { getCycleStatusLabel } from "@/lib/date";
 import { getMessages } from "@/lib/i18n";
 import { getLanguage } from "@/lib/server/i18n";
-import { getCycleSettings, getProfile } from "@/lib/server/queries";
+import { getEffectiveCycleSettings, getProfile } from "@/lib/server/queries";
 
 export default async function MinePage() {
   const lang = await getLanguage();
   const messages = getMessages(lang);
-  const [profile, cycleSettings] = await Promise.all([getProfile(), getCycleSettings()]);
-  const cycleStatus = getCycleStatusLabel(cycleSettings, lang);
+  const [profile, cycle] = await Promise.all([getProfile(), getEffectiveCycleSettings()]);
+  const cycleStatus = getCycleStatusLabel(cycle.settings, lang);
   const entries = [
     { href: "/mine/profile", label: messages.mine.profile, icon: UserRound },
     { href: "/mine/cycle-settings", label: messages.mine.cycleSettings, icon: HeartPulse },

@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 
 import { useLanguage } from "@/components/providers/language-provider";
 import type { Profile } from "@/lib/types";
+import { HEIGHT_RANGE, WEIGHT_RANGE } from "@/lib/validation";
 
 export function ProfileForm({ initialProfile }: { initialProfile: Profile }) {
   const router = useRouter();
@@ -14,7 +15,6 @@ export function ProfileForm({ initialProfile }: { initialProfile: Profile }) {
     birthday: initialProfile.birthday ?? "",
     heightCm: initialProfile.heightCm?.toString() ?? "",
     weightKg: initialProfile.weightKg?.toString() ?? "",
-    city: initialProfile.city ?? "Melbourne",
   });
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -33,12 +33,12 @@ export function ProfileForm({ initialProfile }: { initialProfile: Profile }) {
         birthday: form.birthday || null,
         heightCm: form.heightCm ? Number(form.heightCm) : null,
         weightKg: form.weightKg ? Number(form.weightKg) : null,
-        city: form.city,
       }),
     });
 
     if (!response.ok) {
-      setError(messages.profile.error);
+      const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+      setError(payload?.message ? `${messages.profile.error} ${payload.message}` : messages.profile.error);
       return;
     }
 
@@ -61,18 +61,18 @@ export function ProfileForm({ initialProfile }: { initialProfile: Profile }) {
       label: messages.profile.height,
       type: "number",
       placeholder: messages.profile.heightPlaceholder,
+      min: HEIGHT_RANGE.min,
+      max: HEIGHT_RANGE.max,
+      step: "1",
     },
     {
       key: "weightKg",
       label: messages.profile.weight,
       type: "number",
       placeholder: messages.profile.weightPlaceholder,
-    },
-    {
-      key: "city",
-      label: messages.profile.city,
-      type: "text",
-      placeholder: messages.profile.cityPlaceholder,
+      min: WEIGHT_RANGE.min,
+      max: WEIGHT_RANGE.max,
+      step: "0.1",
     },
   ] as const;
 
@@ -87,8 +87,10 @@ export function ProfileForm({ initialProfile }: { initialProfile: Profile }) {
             className="input-surface w-full rounded-2xl px-4 py-3"
             type={field.type}
             placeholder={field.placeholder}
-            step={field.key === "weightKg" ? "0.1" : undefined}
-            required={field.key === "nickname" || field.key === "city"}
+            min={"min" in field ? field.min : undefined}
+            max={"max" in field ? field.max : undefined}
+            step={"step" in field ? field.step : undefined}
+            required={field.key === "nickname"}
           />
         </div>
       ))}

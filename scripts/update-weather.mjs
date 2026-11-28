@@ -1,5 +1,7 @@
 import pg from "pg";
 
+import location from "../lib/app-location.json" with { type: "json" };
+
 const { Client } = pg;
 
 if (!process.env.DATABASE_URL) {
@@ -7,11 +9,10 @@ if (!process.env.DATABASE_URL) {
   process.exit(1);
 }
 
-const city = process.env.WEATHER_CITY || "Melbourne";
-const timezone = process.env.WEATHER_TIMEZONE || "Australia/Melbourne";
+const { city, timezone } = location;
 const url = new URL("https://api.open-meteo.com/v1/forecast");
-url.searchParams.set("latitude", "-37.8136");
-url.searchParams.set("longitude", "144.9631");
+url.searchParams.set("latitude", String(location.latitude));
+url.searchParams.set("longitude", String(location.longitude));
 url.searchParams.set("daily", "weather_code,temperature_2m_max,temperature_2m_min");
 url.searchParams.set("forecast_days", "1");
 url.searchParams.set("timezone", timezone);
@@ -42,6 +43,7 @@ const response = await fetch(url, {
   headers: {
     "User-Agent": "SproutLifeWeather/1.0",
   },
+  signal: AbortSignal.timeout(15000),
 });
 
 if (!response.ok) {

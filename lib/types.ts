@@ -10,7 +10,6 @@ export interface Profile {
   birthday: string | null;
   heightCm: number | null;
   weightKg: number | null;
-  city: string;
 }
 
 export interface CycleSettings {
@@ -127,6 +126,8 @@ export interface DailyRecordDetail {
   diary: DiaryEntry | null;
   diet: DietLog | null;
   fitness: FitnessLog | null;
+  /** Number of photos attached to each entry type on this day. */
+  mediaCounts: Record<EntryType, number>;
 }
 
 export interface CalendarDay {

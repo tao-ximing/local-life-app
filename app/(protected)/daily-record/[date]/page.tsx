@@ -34,6 +34,14 @@ export default async function DailyRecordPage({
       .join(separator),
     92,
   );
+  const withPhotos = (text: string, count: number) => {
+    if (count === 0) {
+      return text;
+    }
+
+    const photos = messages.dailyRecord.photoCount.replace("{count}", String(count));
+    return text ? `${text}${dash}${photos}` : photos;
+  };
   const fitnessNames = record.fitness?.exercises.map((item) => item.name).filter(Boolean) ?? [];
   const fitnessSummary = summarizeText(
     record.fitness?.summary || fitnessNames.join(separator) || record.fitness?.notes || "",
@@ -56,8 +64,11 @@ export default async function DailyRecordPage({
           title={messages.dailyRecord.diaryTitle}
           summary={
             record.diary
-              ? `${record.diary.title || messages.common.untitled}${dash}${summarizeText(record.diary.content, 92)}`
-              : messages.dailyRecord.diaryEmpty
+              ? withPhotos(
+                  `${record.diary.title || messages.common.untitled}${dash}${summarizeText(record.diary.content, 92)}`,
+                  record.mediaCounts.diary,
+                )
+              : withPhotos("", record.mediaCounts.diary) || messages.dailyRecord.diaryEmpty
           }
           meta={getMoodLabel(record.diary?.mood) || messages.dailyRecord.diaryAction}
           icon={BookOpenText}
@@ -65,7 +76,11 @@ export default async function DailyRecordPage({
         <SummaryCard
           href={`/diet/${date}`}
           title={messages.dailyRecord.dietTitle}
-          summary={record.diet ? dietSummary || messages.dailyRecord.dietSaved : messages.dailyRecord.dietEmpty}
+          summary={
+            record.diet
+              ? withPhotos(dietSummary || messages.dailyRecord.dietSaved, record.mediaCounts.diet)
+              : withPhotos("", record.mediaCounts.diet) || messages.dailyRecord.dietEmpty
+          }
           meta={
             record.diet?.calorieEstimate
               ? formatEstimateRange(record.diet.calorieEstimate, lang)
@@ -78,7 +93,11 @@ export default async function DailyRecordPage({
         <SummaryCard
           href={`/fitness/${date}`}
           title={messages.dailyRecord.fitnessTitle}
-          summary={record.fitness ? fitnessSummary || messages.dailyRecord.fitnessAction : messages.dailyRecord.fitnessEmpty}
+          summary={
+            record.fitness
+              ? withPhotos(fitnessSummary || messages.dailyRecord.fitnessAction, record.mediaCounts.fitness)
+              : withPhotos("", record.mediaCounts.fitness) || messages.dailyRecord.fitnessEmpty
+          }
           meta={
             record.fitness?.calorieEstimate
               ? formatEstimateRange(record.fitness.calorieEstimate, lang)

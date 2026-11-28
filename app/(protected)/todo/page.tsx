@@ -7,7 +7,7 @@ import { getGlobalTodos } from "@/lib/server/queries";
 export default async function TodoPage() {
   const lang = await getLanguage();
   const messages = getMessages(lang);
-  const todos = await getGlobalTodos();
+  const { todos, version } = await getGlobalTodos();
 
   return (
     <>
@@ -17,7 +17,7 @@ export default async function TodoPage() {
         backHref="/calendar"
         backLabel={messages.meta.back}
       />
-      <TodoForm initialItems={todos} />
+      <TodoForm initialItems={todos} initialVersion={version} />
     </>
   );
 }

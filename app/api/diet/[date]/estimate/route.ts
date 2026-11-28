@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { isValidDateKey } from "@/lib/date";
-import { buildMediaReferences, runGeminiJson } from "@/lib/server/ai";
-import { getProfile, listEntryMedia } from "@/lib/server/queries";
+import { runGeminiJson } from "@/lib/server/ai";
+import { getProfile } from "@/lib/server/queries";
 import { calculateAge, isBlankRecord } from "@/lib/utils";
 
 const requestSchema = z.object({
@@ -12,6 +12,13 @@ const requestSchema = z.object({
   dinner: z.string().default(""),
   snacks: z.string().default(""),
   notes: z.string().default(""),
+});
+
+const aiDietSchema = z.object({
+  low: z.number().nonnegative(),
+  high: z.number().nonnegative(),
+  likely: z.number().nonnegative().optional(),
+  summary: z.string().optional().default(""),
 });
 
 function countFilledMeals(input: z.infer<typeof requestSchema>) {
@@ -71,20 +78,15 @@ export async function POST(
     return NextResponse.json({ message: "Please add some meal details first." }, { status: 400 });
   }
 
-  const [profile, media] = await Promise.all([getProfile(), listEntryMedia(date, "diet")]);
+  const profile = await getProfile();
   const age = calculateAge(profile.birthday);
-  const origin = new URL(request.url).origin;
-  const mediaRefs = buildMediaReferences(origin, media);
   const mealCount = countFilledMeals(parsed.data);
 
   try {
-    const result = await runGeminiJson<{
-      low: number;
-      high: number;
-      likely?: number;
-      summary: string;
-      method?: "ai";
-    }>(`
+    // Privacy: sends the meal text, notes, age, height and weight (shown to the
+    // user next to the estimate button). No birthday or photo references.
+    const result = await runGeminiJson(
+      `
 Reply with a filled JSON object only. No markdown. No extra text.
 Schema: {"low": number, "high": number, "likely": number, "summary": string, "method": "ai"}
 Task: estimate today's total calorie range for one adult woman from this food log.
@@ -104,20 +106,14 @@ Rules:
 - Usually keep high-low within 10% to 25% of the likely total.
 - Only exceed a 450 kcal total spread if the food log is genuinely very ambiguous.
 - Output integers only.
-Optional image references you may ignore: ${mediaRefs.length > 0 ? JSON.stringify(mediaRefs) : "[]"}
 Output the JSON now.
-    `.trim());
+      `.trim(),
+      aiDietSchema,
+    );
 
-    const likely =
-      typeof result.likely === "number" && Number.isFinite(result.likely)
-        ? Math.round(result.likely)
-        : null;
-    const low = typeof result.low === "number" ? Math.round(result.low) : null;
-    const high = typeof result.high === "number" ? Math.round(result.high) : null;
-
-    if (low === null || high === null) {
-      throw new Error("Gemini returned an invalid calorie range.");
-    }
+    const likely = result.likely !== undefined ? Math.round(result.likely) : null;
+    const low = Math.round(result.low);
+    const high = Math.round(result.high);
 
     const bounded = clampDietRange(
       likely !== null ? Math.min(low, likely) : low,

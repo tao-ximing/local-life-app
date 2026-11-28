@@ -1,4 +1,4 @@
-import path from "node:path";
+import type { z } from "zod";
 
 import { env } from "@/lib/env";
 
@@ -33,13 +33,24 @@ function extractJsonObject(input: string) {
   return trimmed.slice(firstBrace, lastBrace + 1);
 }
 
-export async function runGeminiJson<T>(prompt: string): Promise<T> {
+/**
+ * Sends the prompt to each configured model in turn and returns the first reply
+ * that parses as JSON *and* matches `schema`. A model that answers with the
+ * wrong shape is treated like a failed model.
+ */
+export async function runGeminiJson<T extends z.ZodTypeAny>(prompt: string, schema: T): Promise<z.infer<T>> {
   const failures: string[] = [];
 
   for (const model of GEMINI_MODEL_POOL) {
     try {
       const stdout = await runGeminiViaApi(prompt, model);
-      return JSON.parse(extractJsonObject(stdout)) as T;
+      const parsed = schema.safeParse(JSON.parse(extractJsonObject(stdout)));
+
+      if (!parsed.success) {
+        throw new Error(`Unexpected response shape: ${parsed.error.issues[0]?.message ?? "invalid"}`);
+      }
+
+      return parsed.data;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       failures.push(`${model}: ${message}`);
@@ -139,15 +150,4 @@ async function runGeminiViaApi(prompt: string, model: string) {
   } finally {
     clearTimeout(timeout);
   }
-}
-
-export function buildMediaReferences(
-  origin: string,
-  items: Array<{ id: string; relativePath: string; originalName: string }>,
-) {
-  return items.map((item) => ({
-    name: item.originalName,
-    url: `${origin}/api/files/${item.id}`,
-    absolutePath: path.join(process.cwd(), item.relativePath),
-  }));
 }

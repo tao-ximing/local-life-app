@@ -1,10 +1,9 @@
 import { Leaf, ShieldCheck } from "lucide-react";
-import { redirect } from "next/navigation";
 
 import { LoginForm } from "@/components/forms/login-form";
 import { MobileShell } from "@/components/mobile-shell";
 import { getMessages } from "@/lib/i18n";
-import { getSessionFromCookies } from "@/lib/server/auth";
+import { safeNextPath } from "@/lib/utils";
 import { getLanguage } from "@/lib/server/i18n";
 
 export default async function LoginPage({
@@ -12,17 +11,14 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const session = await getSessionFromCookies();
+  // Already-signed-in visitors are redirected to /calendar by proxy.ts.
   const lang = await getLanguage();
   const messages = getMessages(lang);
 
-  if (session) {
-    redirect("/calendar");
-  }
-
   const resolvedSearchParams = await searchParams;
-  const nextPath =
-    typeof resolvedSearchParams.next === "string" ? resolvedSearchParams.next : undefined;
+  const nextPath = safeNextPath(
+    typeof resolvedSearchParams.next === "string" ? resolvedSearchParams.next : undefined,
+  );
 
   return (
     <MobileShell>

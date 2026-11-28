@@ -1,0 +1,14 @@
+[Unit]
+Description=Sprout Life (生活记录, 127.0.0.1:8780, 经 tailscale serve 给手机用)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ttm/local-life-app
+ExecStart=/usr/bin/node /home/ttm/local-life-app/node_modules/next/dist/bin/next start -p 8780 -H 127.0.0.1
+Environment=NODE_ENV=production
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

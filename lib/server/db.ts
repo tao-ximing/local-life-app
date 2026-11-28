@@ -1,8 +1,6 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 
-import { Pool, type PoolClient, type QueryResultRow } from "pg";
-
+import { migrate } from "@/db/migrate.mjs";
 import { env } from "@/lib/env";
 
 declare global {
@@ -15,6 +13,9 @@ const pool =
   new Pool({
     connectionString: env.DATABASE_URL,
     max: 5,
+    // Fail fast instead of hanging requests when PostgreSQL is down or stuck.
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 15000,
   });
 
 if (!global.__localLifePool) {
@@ -22,12 +23,10 @@ if (!global.__localLifePool) {
 }
 
 async function initializeDatabase() {
-  const schemaPath = path.join(process.cwd(), "db", "schema.sql");
-  const schemaSql = await readFile(schemaPath, "utf8");
   const client = await pool.connect();
 
   try {
-    await client.query(schemaSql);
+    await migrate(client);
   } finally {
     client.release();
   }
@@ -58,4 +57,42 @@ export async function withClient<T>(fn: (client: PoolClient) => Promise<T>) {
   } finally {
     client.release();
   }
+}
+
+/** Runs fn inside BEGIN/COMMIT on a dedicated client; rolls back on any error. */
+export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>) {
+  return withClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await fn(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
+  });
+}
+
+export type Runner = <T extends QueryResultRow>(text: string, values?: unknown[]) => Promise<QueryResult<T>>;
+
+/**
+ * Runs read-only fn inside one REPEATABLE READ snapshot, so every query it makes
+ * sees the same committed state (no mixing of before/after a concurrent save).
+ */
+export async function withSnapshot<T>(fn: (run: Runner) => Promise<T>) {
+  return withClient(async (client) => {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+
+    try {
+      const run: Runner = (text, values) => client.query(text, values);
+      const result = await fn(run);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
+  });
 }

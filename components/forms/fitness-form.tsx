@@ -2,7 +2,7 @@
 
 import { Plus, Sparkles, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 
 import { ImageUploader } from "@/components/image-uploader";
 import { useLanguage } from "@/components/providers/language-provider";
@@ -55,13 +55,18 @@ export function FitnessForm({
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
   const [isEstimating, setIsEstimating] = useState(false);
+  // Bumped on every edit that affects the estimate. A response for an older
+  // revision is discarded so it can't overwrite edits made while waiting.
+  const revisionRef = useRef(0);
 
   function addExercise(exerciseType: FitnessExerciseType) {
+    revisionRef.current += 1;
     setEstimate(null);
     setExercises((current) => [...current, createDraftExercise(exerciseType)]);
   }
 
   function updateExercise(id: string, nextValue: Partial<FitnessExercise>) {
+    revisionRef.current += 1;
     setEstimate(null);
     setExercises((current) =>
       current.map((exercise) =>
@@ -78,6 +83,7 @@ export function FitnessForm({
   }
 
   function removeExercise(id: string) {
+    revisionRef.current += 1;
     setEstimate(null);
     setExercises((current) => current.filter((exercise) => exercise.id !== id));
   }
@@ -85,6 +91,7 @@ export function FitnessForm({
   async function handleEstimate() {
     setError("");
     setIsEstimating(true);
+    const revision = revisionRef.current;
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), ESTIMATE_REQUEST_TIMEOUT_MS);
 
@@ -111,6 +118,11 @@ export function FitnessForm({
         exercises: FitnessExercise[];
         estimate: CalorieEstimate | null;
       };
+
+      if (revision !== revisionRef.current) {
+        setError(messages.fitness.estimateStale);
+        return;
+      }
 
       setExercises(payload.exercises);
       setEstimate(payload.estimate);
@@ -344,6 +356,9 @@ export function FitnessForm({
             {estimate?.summary ? (
               <p className="mt-2 text-xs leading-5 text-[var(--app-muted)]">{estimate.summary}</p>
             ) : null}
+            {!estimate ? (
+              <p className="mt-2 text-xs leading-5 text-[var(--app-muted)]">{messages.fitness.estimatePrivacy}</p>
+            ) : null}
           </div>
           {!estimate ? (
             <button
@@ -365,7 +380,7 @@ export function FitnessForm({
 
       <button
         type="submit"
-        disabled={isPending}
+        disabled={isPending || isEstimating}
         className="soft-ring w-full rounded-2xl bg-[var(--app-primary)] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[var(--app-primary-deep)] disabled:opacity-70"
       >
         {isPending ? messages.fitness.saving : messages.fitness.save}
