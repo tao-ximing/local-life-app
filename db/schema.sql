@@ -145,6 +145,23 @@ CREATE TABLE IF NOT EXISTS weather_snapshots (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Current conditions and the place they were fetched for (v0.6). A snapshot is
+-- reused only for the same date, the same coordinates and for 15 minutes.
+ALTER TABLE weather_snapshots ADD COLUMN IF NOT EXISTS current_temperature NUMERIC(5,1);
+ALTER TABLE weather_snapshots ADD COLUMN IF NOT EXISTS current_summary TEXT;
+ALTER TABLE weather_snapshots ADD COLUMN IF NOT EXISTS latitude NUMERIC(6,2);
+ALTER TABLE weather_snapshots ADD COLUMN IF NOT EXISTS longitude NUMERIC(6,2);
+
+-- Where the weather is for. One row at most; without it lib/app-location.json
+-- (Melbourne) is used. Coordinates are stored rounded to 2 decimals (~1 km).
+CREATE TABLE IF NOT EXISTS weather_location (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  name TEXT NOT NULL,
+  latitude NUMERIC(6,2) NOT NULL CHECK (latitude BETWEEN -90 AND 90),
+  longitude NUMERIC(6,2) NOT NULL CHECK (longitude BETWEEN -180 AND 180),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS uploaded_files (
   id TEXT PRIMARY KEY,
   original_name TEXT NOT NULL,

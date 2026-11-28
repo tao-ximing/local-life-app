@@ -1,6 +1,6 @@
 # Sprout Life 架构
 
-基线 v0（2026-11-28），当前对应 CHANGELOG 的 v0.4。本文只写数据流和边界：有哪些阶段、每段输入输出什么格式、谁调用谁。改了数据格式或行为，要在同一个 commit 里同步更新本文和 [CHANGELOG.md](../CHANGELOG.md)。
+基线 v0（2026-11-28），当前对应 CHANGELOG 的 v0.6。本文只写数据流和边界：有哪些阶段、每段输入输出什么格式、谁调用谁。改了数据格式或行为，要在同一个 commit 里同步更新本文和 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 全景
 
@@ -129,13 +129,15 @@ GET /api/files/[id] ──▶ buildFileResponse（流式返回）     DELETE /ap
 
 ### 9. 天气
 
-- 地点（城市名、坐标、时区）只在 `lib/app-location.json` 一处定义。
-- 日历页调用 `getWeatherForCalendar()`：缓存里有当天的快照就直接用；否则请求 Open-Meteo（超时 5 秒）并写入 `weather_snapshots`；请求失败时返回最近一份快照，标题显示"最近天气"，并标出快照日期。
-- `npm run weather:update` 走同样的抓取和写库逻辑，只在手动执行时运行（没有定时任务）。
+- 地点：`weather_location`（单行，名称 + 保留两位小数的坐标，约 1 公里）。没选过时用 `lib/app-location.json` 的默认地点（墨尔本市中心）。"我的 → 天气位置"可以"使用当前位置"（浏览器定位一次，四舍五入后 `PUT /api/weather/location` 保存）或搜索地点（`GET /api/weather/search?q=` 由服务器转发 Open-Meteo 地理编码，结果按离当前地点的远近排序）。
+- "今天"页调用 `getWeatherForToday()`：最近一份快照是今天、同一坐标、且 15 分钟内取的就直接用；否则同时请求 Open-Meteo 的 ECMWF、GFS、ICON 三个模型（各自的当前温度、天气代码、云量 + 当天最高最低和平均云量，`timezone=auto`，超时 5 秒），用 `combineModels()` 合成一份（温度取平均；多数模型是雨雪雾雷暴时取代码中位数，否则按平均云量定天空），按日期写入 `weather_snapshots`；部分模型失败时用剩下的；请求失败时返回同一坐标的上一份快照（页面标出它的日期），没有就不显示天气。
+- 显示：快照只存中文天气文字。`localizeWeatherSummary()` 按界面语言换成中文或英文，`weatherKind()` 反查天气代码选插画（`components/weather-art.tsx`，纯 SVG + CSS 动画）。只有"今天"页的当天显示天气。
+- 对外发送的只有：坐标（约 1 公里）发给 Open-Meteo 查天气；搜索框里的文字发给 Open-Meteo 地理编码。
+- 服务器进程启动时把 Node 连接每个地址的尝试时间调到 2 秒（`instrumentation.ts`）：Open-Meteo 部分服务器往返超过默认的 250 毫秒，而这台机器没有可用的 IPv6，默认设置下请求会全部超时。
 
 ### 10. 界面外壳
 
-- 页面结构：三个标签页"今天"（`/today`，其他日期是 `/day/<日期>`）、"待办"（`/todo`）、"我的"（`/mine`）。"今天"页 = 一周日期条 + 当天经期开关 + 日记／饮食／健身卡片，点卡片进全屏编辑页（`/diary|diet|fitness/<日期>`），返回回到那一天。点月份标题进月历（`/calendar?month=&from=`），点日期回到那一天。旧地址 `/daily-record/<日期>` 和 `/mine/profile` 只做重定向。登录后默认进 `/today`，主屏幕应用也从 `/today` 启动。
+- 页面结构：三个标签页"今天"（`/today`，其他日期是 `/day/<日期>`）、"待办"（`/todo`）、"我的"（`/mine`）。"今天"页 = 一周日期条 + 当天经期开关 + 日记／饮食／健身卡片，点卡片进全屏编辑页（`/diary|diet|fitness/<日期>`），返回回到那一天。点月份标题进月历（`/calendar?month=&from=`），点日期回到那一天。旧地址 `/daily-record/<日期>`、`/mine/profile` 和不带参数的 `/calendar`（老的主屏幕图标还从这里启动）只做重定向。登录后默认进 `/today`，主屏幕应用也从 `/today` 启动。
 - `app/(protected)/layout.tsx` 鉴权后交给 `AppFrame`（`components/bottom-nav.tsx`）：只有三个标签页（含 `/day/*`）显示底部标签栏。
 - 保存：没有保存按钮。表单用 `lib/use-autosave.ts`，内容停止变化约 0.7 秒后保存：
   - 同一个资源（如 `/api/diary/<日期>`）在整个标签页里只有一条保存队列，所以先后打开、关闭同一个编辑页时，保存也严格按先后顺序；队列只保留最新一份还没发出的内容。在应用内离开编辑页时，没存的改动交给这条队列，用普通请求继续发；真正关闭或刷新页面时再尽量用 `keepalive` 发一次（超过 60 KB 不发）。

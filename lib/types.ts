@@ -141,11 +141,26 @@ export interface CalendarDay {
 }
 
 export interface WeatherSnapshot {
+  /** Display name of the place (WeatherLocation.name). */
   city: string;
   weatherDate: string;
+  /** The day's overall weather (Chinese text; localized for display). */
   summary: string;
   temperatureLow: number | null;
   temperatureHigh: number | null;
+  /** Conditions at fetch time; null in snapshots saved before v0.6. */
+  currentTemperature: number | null;
+  currentSummary: string | null;
+  latitude: number | null;
+  longitude: number | null;
   source: string;
   updatedAt: string;
+}
+
+export interface WeatherLocation {
+  name: string;
+  latitude: number;
+  longitude: number;
+  /** True when nothing was chosen yet and the built-in default is used. */
+  isDefault: boolean;
 }

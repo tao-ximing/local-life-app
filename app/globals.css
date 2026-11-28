@@ -177,9 +177,53 @@ input[type="number"] {
   animation: fade-in 180ms ease-out;
 }
 
+/* Weather illustrations (components/weather-art.tsx). */
+.wx-spin { transform-box: view-box; animation: wx-spin 24s linear infinite; }
+.wx-glow { transform-box: view-box; animation: wx-glow 4s ease-in-out infinite; }
+.wx-drift { animation: wx-drift 7s ease-in-out infinite; }
+.wx-drift-slow { animation: wx-drift 11s ease-in-out infinite reverse; }
+.wx-fall { animation: wx-fall 1s linear infinite; }
+.wx-snow { animation: wx-snow 2.4s ease-in infinite; }
+.wx-fog { animation: wx-fog 5s ease-in-out infinite; }
+.wx-flash { animation: wx-flash 3.2s steps(1, end) infinite; }
+
+@keyframes wx-spin { to { transform: rotate(360deg); } }
+@keyframes wx-glow { 50% { transform: scale(1.06); } }
+@keyframes wx-drift { 50% { transform: translateX(4px); } }
+@keyframes wx-fall {
+  from { transform: translateY(-4px); opacity: 0; }
+  20% { opacity: 1; }
+  to { transform: translateY(10px); opacity: 0; }
+}
+@keyframes wx-snow {
+  from { transform: translate(0, -4px); opacity: 0; }
+  20% { opacity: 1; }
+  50% { transform: translate(2px, 4px); }
+  to { transform: translate(-1px, 12px); opacity: 0; }
+}
+@keyframes wx-fog { 50% { transform: translateX(5px); opacity: 0.55; } }
+@keyframes wx-flash {
+  0%, 100% { opacity: 0; }
+  8%, 14% { opacity: 1; }
+  11% { opacity: 0.3; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet,
-  .animate-fade {
+  .animate-fade,
+  .wx-spin,
+  .wx-glow,
+  .wx-drift,
+  .wx-drift-slow,
+  .wx-fall,
+  .wx-snow,
+  .wx-fog {
     animation: none;
+  }
+
+  /* Without motion the bolt must still be visible. */
+  .wx-flash {
+    animation: none;
+    opacity: 1;
   }
 }

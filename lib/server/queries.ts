@@ -1054,25 +1054,28 @@ export async function exportDailyRecords(
   });
 }
 
-/** Latest snapshot for the given city (the cache is keyed by date, so the city must match too). */
-export async function getWeatherSnapshot(city: string): Promise<WeatherSnapshot | null> {
+/** Latest saved weather snapshot (any place; callers compare date, coordinates and age). */
+export async function getWeatherSnapshot(): Promise<WeatherSnapshot | null> {
   const { rows } = await query<{
     city: string;
     weather_date: string | Date;
     summary: string;
     temperature_low: string | null;
     temperature_high: string | null;
+    current_temperature: string | null;
+    current_summary: string | null;
+    latitude: string | null;
+    longitude: string | null;
     source: string;
     updated_at: string | Date;
   }>(
     `
-      SELECT city, weather_date, summary, temperature_low, temperature_high, source, updated_at
+      SELECT city, weather_date, summary, temperature_low, temperature_high,
+             current_temperature, current_summary, latitude, longitude, source, updated_at
       FROM weather_snapshots
-      WHERE city = $1
       ORDER BY weather_date DESC
       LIMIT 1
     `,
-    [city],
   );
   const row = rows[0];
 
@@ -1080,12 +1083,18 @@ export async function getWeatherSnapshot(city: string): Promise<WeatherSnapshot 
     return null;
   }
 
+  const num = (value: string | null) => (value === null ? null : Number(value));
+
   return {
     city: row.city,
     weatherDate: ensureDateShape(row.weather_date),
     summary: row.summary,
-    temperatureLow: row.temperature_low ? Number(row.temperature_low) : null,
-    temperatureHigh: row.temperature_high ? Number(row.temperature_high) : null,
+    temperatureLow: num(row.temperature_low),
+    temperatureHigh: num(row.temperature_high),
+    currentTemperature: num(row.current_temperature),
+    currentSummary: row.current_summary,
+    latitude: num(row.latitude),
+    longitude: num(row.longitude),
     source: row.source,
     updatedAt: new Date(row.updated_at).toISOString(),
   };
@@ -1095,21 +1104,20 @@ export async function saveWeatherSnapshot(input: WeatherSnapshot) {
   await query(
     `
       INSERT INTO weather_snapshots (
-        weather_date,
-        city,
-        summary,
-        temperature_low,
-        temperature_high,
-        source,
-        updated_at
+        weather_date, city, summary, temperature_low, temperature_high,
+        current_temperature, current_summary, latitude, longitude, source, updated_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, NOW())
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
       ON CONFLICT (weather_date)
       DO UPDATE SET
         city = EXCLUDED.city,
         summary = EXCLUDED.summary,
         temperature_low = EXCLUDED.temperature_low,
         temperature_high = EXCLUDED.temperature_high,
+        current_temperature = EXCLUDED.current_temperature,
+        current_summary = EXCLUDED.current_summary,
+        latitude = EXCLUDED.latitude,
+        longitude = EXCLUDED.longitude,
         source = EXCLUDED.source,
         updated_at = NOW()
     `,
@@ -1119,8 +1127,33 @@ export async function saveWeatherSnapshot(input: WeatherSnapshot) {
       input.summary,
       input.temperatureLow,
       input.temperatureHigh,
+      input.currentTemperature,
+      input.currentSummary,
+      input.latitude,
+      input.longitude,
       input.source,
     ],
+  );
+}
+
+/** The chosen weather place, or null when none was chosen yet. */
+export async function getSavedWeatherLocation() {
+  const { rows } = await query<{ name: string; latitude: string; longitude: string }>(
+    "SELECT name, latitude, longitude FROM weather_location WHERE id = 1",
+  );
+  const row = rows[0];
+  return row ? { name: row.name, latitude: Number(row.latitude), longitude: Number(row.longitude) } : null;
+}
+
+export async function saveWeatherLocation(input: { name: string; latitude: number; longitude: number }) {
+  await query(
+    `
+      INSERT INTO weather_location (id, name, latitude, longitude, updated_at)
+      VALUES (1, $1, $2, $3, NOW())
+      ON CONFLICT (id) DO UPDATE
+      SET name = EXCLUDED.name, latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, updated_at = NOW()
+    `,
+    [input.name, input.latitude, input.longitude],
   );
 }
 

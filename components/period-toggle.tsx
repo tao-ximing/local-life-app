@@ -3,14 +3,17 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
-import { useLanguage } from "@/components/providers/language-provider";
 import { safeFetch } from "@/lib/safe-fetch";
 import { cn } from "@/lib/utils";
 
-/** "This day is a period day" switch on the day view. */
-export function PeriodToggle({ date, on }: { date: string; on: boolean }) {
+type Labels = { periodSwitch: string; periodTooLong: string; periodError: string; networkError: string };
+
+/**
+ * "This day is a period day" switch on the day view. Labels come from the
+ * server-rendered day view, so the switch doesn't depend on client context.
+ */
+export function PeriodToggle({ date, on, labels }: { date: string; on: boolean; labels: Labels }) {
   const router = useRouter();
-  const { messages } = useLanguage();
   const [optimistic, setOptimistic] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -32,10 +35,10 @@ export function PeriodToggle({ date, on }: { date: string; on: boolean }) {
       const payload = (await response.json().catch(() => null)) as { code?: string } | null;
       setError(
         payload?.code === "too_long"
-          ? messages.day.periodTooLong
+          ? labels.periodTooLong
           : response.status === 503
-            ? messages.common.networkError
-            : messages.day.periodError,
+            ? labels.networkError
+            : labels.periodError,
       );
       return;
     }
@@ -52,12 +55,12 @@ export function PeriodToggle({ date, on }: { date: string; on: boolean }) {
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-label={messages.day.periodSwitch}
+        aria-label={labels.periodSwitch}
         onClick={toggle}
         disabled={isPending}
         className="flex h-10 items-center gap-2 pl-2 text-sm font-medium"
       >
-        <span className={cn(checked ? "text-period" : "text-ink-2")}>{messages.day.periodSwitch}</span>
+        <span className={cn(checked ? "text-period" : "text-ink-2")}>{labels.periodSwitch}</span>
         <span
           className={cn(
             "relative h-7 w-12 rounded-full transition",

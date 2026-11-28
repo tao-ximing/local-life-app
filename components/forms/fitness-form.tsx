@@ -164,7 +164,7 @@ export function FitnessForm({
         </div>
 
         {exercise.exerciseType === "cardio" ? (
-          <div className="mt-1 grid grid-cols-2 gap-2">
+          <div className="mt-2 grid grid-cols-2 gap-2">
             <UnitInput
               unit={messages.fitness.durationUnit}
               type="number"
@@ -177,7 +177,7 @@ export function FitnessForm({
             />
           </div>
         ) : (
-          <div className="mt-1 grid grid-cols-2 gap-2">
+          <div className="mt-2 grid grid-cols-2 gap-2">
             <UnitInput
               unit={messages.fitness.setsUnit}
               type="number"

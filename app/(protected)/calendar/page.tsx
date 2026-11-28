@@ -1,4 +1,5 @@
 import { parseISO } from "date-fns";
+import { redirect } from "next/navigation";
 
 import { MonthCalendar, PHASE_SOFT } from "@/components/calendar/month-calendar";
 import { TopBar } from "@/components/ui";
@@ -16,6 +17,13 @@ export default async function CalendarPage({
   const params = await searchParams;
   const requestedMonth = typeof params.month === "string" ? params.month : "";
   const from = typeof params.from === "string" && isValidDateKey(params.from) ? params.from : null;
+
+  // Bare /calendar was the home page before v0.4, and home-screen icons added
+  // back then still launch it: send those to the Today view.
+  if (!requestedMonth && !from) {
+    redirect("/today");
+  }
+
   const thisMonth = currentMonthKey();
   const monthKey = isValidMonthKey(requestedMonth) ? requestedMonth : thisMonth;
   const lang = await getLanguage();
@@ -46,7 +54,7 @@ export default async function CalendarPage({
         prevMonthLabel={messages.calendar.prevMonth}
         nextMonthLabel={messages.calendar.nextMonth}
         legendItems={legendItems}
-        todayHref={monthKey === thisMonth ? null : from ? `/calendar?from=${from}` : "/calendar"}
+        todayHref={monthKey === thisMonth ? null : from ? `/calendar?month=${thisMonth}&from=${from}` : `/calendar?month=${thisMonth}`}
         todayLabel={messages.calendar.thisMonth}
         from={from ?? undefined}
       />

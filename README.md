@@ -99,7 +99,6 @@ tailscale serve --https=8780 off
 ## 常用脚本
 
 - `npm run db:init`：应用 `db/schema.sql` 和 `db/migrations/` 里尚未执行的迁移
-- `npm run weather:update`：手动抓取并写入当天天气快照（平时每天第一次打开日历时会自动刷新）
 - `npm run lint`：ESLint
 
 ## 数据与隐私

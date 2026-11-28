@@ -16,6 +16,7 @@ import { PHASE_SOFT, PHASE_SOLID } from "@/components/calendar/month-calendar";
 import { ExportDayButton } from "@/components/export-panel";
 import { PeriodToggle } from "@/components/period-toggle";
 import { RefreshOnSave } from "@/components/refresh-on-save";
+import { WeatherArt } from "@/components/weather-art";
 import { WeekSwipe } from "@/components/week-swipe";
 import { addDaysToKey, diffInCalendarDays, getCycleStatus, isValidDateKey, todayKey } from "@/lib/date";
 import {
@@ -27,7 +28,7 @@ import {
   type Language,
 } from "@/lib/i18n";
 import { getCalendarSnapshot, getDailyRecord, listEntryMedia, listPeriodLogs } from "@/lib/server/queries";
-import { getWeatherForCalendar, localizeWeatherSummary } from "@/lib/server/weather";
+import { getWeatherForToday, localizeWeatherSummary, weatherKind } from "@/lib/server/weather";
 import type { CalendarDay, EntryMediaItem } from "@/lib/types";
 import { cn, formatEstimateRange, summarizeText } from "@/lib/utils";
 
@@ -160,7 +161,7 @@ export async function DayView({ date, lang }: { date: string; lang: Language }) 
     listEntryMedia(date, "fitness"),
     getCalendarSnapshot(monthKey, lang),
     listPeriodLogs(),
-    isToday ? getWeatherForCalendar() : Promise.resolve(null),
+    isToday ? getWeatherForToday() : Promise.resolve(null),
   ]);
   const index = snapshot.days.findIndex((day) => day.date === date);
   const week = snapshot.days.slice(index - (index % 7), index - (index % 7) + 7);
@@ -242,22 +243,36 @@ export async function DayView({ date, lang }: { date: string; lang: Language }) 
       <div className="mt-6 flex items-end justify-between gap-3">
         <div className="flex items-end gap-3">
           <span className="font-numeral text-[64px] leading-[0.8] tabular-nums">{currentDate.getDate()}</span>
-          <span className="pb-0.5">
-            <span className="block text-sm font-medium">
-              {formatWeekday(currentDate, lang)}
-              {isToday ? ` · ${messages.dailyRecord.today}` : ""}
-            </span>
-            {weather ? (
-              <span className="block text-sm text-ink-2">
-                {weather.temperatureLow !== null && weather.temperatureHigh !== null
-                  ? `${Math.round(weather.temperatureLow)}–${Math.round(weather.temperatureHigh)}° `
-                  : ""}
-                {localizeWeatherSummary(weather.summary, lang)}
-                {weather.weatherDate === today ? "" : ` (${weather.weatherDate.slice(5)})`}
-              </span>
-            ) : null}
+          <span className="whitespace-nowrap pb-0.5">
+            <span className="block text-sm font-medium">{formatWeekday(currentDate, lang)}</span>
+            {isToday ? <span className="block text-xs text-ink-2">{messages.dailyRecord.today}</span> : null}
           </span>
         </div>
+        {weather ? (
+          <div className="-mb-1 flex min-w-0 items-center gap-2" title={weather.city}>
+            <div className="min-w-0 text-right">
+              <p className="font-numeral text-[34px] leading-none tabular-nums">
+                {weather.currentTemperature !== null
+                  ? `${Math.round(weather.currentTemperature)}°`
+                  : weather.temperatureHigh !== null
+                    ? `${Math.round(weather.temperatureHigh)}°`
+                    : "—"}
+              </p>
+              <p className="mt-1 truncate text-xs text-ink-2">
+                {localizeWeatherSummary(weather.currentSummary ?? weather.summary, lang)}
+                {weather.weatherDate === today ? "" : ` · ${weather.weatherDate.slice(5)}`}
+              </p>
+              {weather.temperatureHigh !== null && weather.temperatureLow !== null ? (
+                <p className="truncate text-xs text-ink-2 tabular-nums">
+                  {messages.weather.highLow
+                    .replace("{high}", String(Math.round(weather.temperatureHigh)))
+                    .replace("{low}", String(Math.round(weather.temperatureLow)))}
+                </p>
+              ) : null}
+            </div>
+            <WeatherArt kind={weatherKind(weather.currentSummary ?? weather.summary)} className="h-14 w-14 shrink-0" />
+          </div>
+        ) : null}
       </div>
 
       <div
@@ -279,7 +294,16 @@ export async function DayView({ date, lang }: { date: string; lang: Language }) 
               : `${messages.day.predicted} · ${messages.calendar.cycleDay.replace("{day}", String(cycle.dayInCycle))}`}
           </p>
         </div>
-        <PeriodToggle date={date} on={Boolean(period)} />
+        <PeriodToggle
+          date={date}
+          on={Boolean(period)}
+          labels={{
+            periodSwitch: messages.day.periodSwitch,
+            periodTooLong: messages.day.periodTooLong,
+            periodError: messages.day.periodError,
+            networkError: messages.common.networkError,
+          }}
+        />
       </div>
 
       <div className="mt-3 space-y-3">

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChevronRight, Download, FolderOpen, HeartPulse, Languages, type LucideIcon } from "lucide-react";
+import { ChevronRight, CloudSun, Download, FolderOpen, HeartPulse, Languages, type LucideIcon } from "lucide-react";
 
 import { PHASE_SOLID } from "@/components/calendar/month-calendar";
 import { ExportRangeSheet } from "@/components/export-panel";
@@ -11,6 +11,7 @@ import { getCycleStatus } from "@/lib/date";
 import { getMessages } from "@/lib/i18n";
 import { getLanguage } from "@/lib/server/i18n";
 import { getEffectiveCycleSettings, getProfile } from "@/lib/server/queries";
+import { getWeatherLocation } from "@/lib/server/weather";
 import { cn } from "@/lib/utils";
 
 const rowClass = "flex w-full items-center gap-3 px-4 py-3.5 text-left";
@@ -26,7 +27,7 @@ function RowIcon({ icon: Icon }: { icon: LucideIcon }) {
 export default async function MinePage() {
   const lang = await getLanguage();
   const messages = getMessages(lang);
-  const [profile, cycle] = await Promise.all([getProfile(), getEffectiveCycleSettings()]);
+  const [profile, cycle, weatherPlace] = await Promise.all([getProfile(), getEffectiveCycleSettings(), getWeatherLocation()]);
   const status = getCycleStatus(cycle.settings);
 
   return (
@@ -80,7 +81,13 @@ export default async function MinePage() {
 
       <SectionLabel>{messages.mine.systemSection}</SectionLabel>
       <div className="rounded-3xl border border-line bg-surface">
-        <div className={rowClass}>
+        <Link href="/mine/weather" className={rowClass}>
+          <RowIcon icon={CloudSun} />
+          <span className="flex-1 text-[15px]">{messages.weather.title}</span>
+          <span className="max-w-[40%] truncate text-sm text-ink-2">{weatherPlace.name}</span>
+          <ChevronRight className="h-4 w-4 text-ink-3" />
+        </Link>
+        <div className={cn(rowClass, "border-t border-line")}>
           <RowIcon icon={Languages} />
           <span className="flex-1 text-[15px]">{messages.language.toggleLabel}</span>
           <LanguageToggle />
