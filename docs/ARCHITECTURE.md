@@ -1,6 +1,6 @@
 # Sprout Life 架构
 
-基线 v0（2026-11-28），当前对应 CHANGELOG 的 v0.2。本文只写数据流和边界：有哪些阶段、每段输入输出什么格式、谁调用谁。改了数据格式或行为，要在同一个 commit 里同步更新本文和 [CHANGELOG.md](../CHANGELOG.md)。
+基线 v0（2026-11-28），当前对应 CHANGELOG 的 v0.4。本文只写数据流和边界：有哪些阶段、每段输入输出什么格式、谁调用谁。改了数据格式或行为，要在同一个 commit 里同步更新本文和 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 全景
 
@@ -42,7 +42,7 @@
 ### 2. 鉴权（proxy.ts，所有请求都经过）
 
 - 除 Next 构建产物 `_next/static`、`_next/image` 外，所有路径都要经过 proxy。不按扩展名豁免任何路径。
-- 公开路径只有三个：`/login`、`/api/login`、`/favicon.ico`。它们不依赖数据库；`/login` 查会话失败时按"未登录"处理。
+- 公开路径：`/login`、`/api/login`、`/favicon.ico`，以及主屏幕应用用的 `/manifest.webmanifest` 和三个图标（不含个人数据，iOS 添加到主屏幕时可能不带 cookie 去取）。它们不依赖数据库；`/login` 查会话失败时按"未登录"处理。
 - 其他路径：读 cookie `sprout.sid`（32 字节随机数，base64url 编码），交给 `getSession()` 判断：格式不对直接视为未登录；格式对就用 token 的 sha256 查 `auth_sessions`，要求未过期、用户名一致、凭据指纹一致。
   - 有效 → 放行；无会话 → API 返回 401，页面 307 跳到 `/login?next=<原路径>`；数据库异常 → 503。
 - 登录：`POST /api/login {username, password}` → 常量时间比较 → 插入 `auth_sessions`（14 天）→ 设置 httpOnly、SameSite=Lax 的 cookie；经 HTTPS 访问时加 Secure。
@@ -107,6 +107,7 @@ GET /api/files/[id] ──▶ buildFileResponse（流式返回）     DELETE /ap
 - 限制：单个文件 ≤ 25 MB，一次请求 ≤ 25 MB；一批最多 20 个文件，由浏览器整批预检；总存储上限 20 GB（超出返回 413）。`entry`（随某天记录上传的照片）只接受 JPEG/PNG/WebP/GIF/HEIC/HEIF/AVIF。
 - 压缩（只针对 `entry` 照片）：写盘前经 `lib/server/photo-compression.mjs` 的 `compressPhoto()`：按 EXIF 转正 → 缩到长边 ≤ 2048 → JPEG（质量 82）→ 丢弃全部元数据（含 GPS）。存的是压缩后的字节，`mime_type` 变为 `image/jpeg`、扩展名 `.jpg`、`file_size` 为压缩后大小，原图不保留。解不了码（HEIC）、动图（GIF）或压完不更小时原样保存。文件库（`files`）永远存原件。旧数据导入也调用同一个函数。
 - 写入：先把整个请求里的文件逐个写到 `uploads/<uuid><扩展名>`，再在一个事务里插入 `uploaded_files`；任何一步失败，就删掉本次已写的文件。
+- 上传目录默认是项目下的 `uploads/`，可用环境变量 `UPLOAD_DIR` 改到别处（隔离测试实例用）。
 - 定位：文件只按 `stored_name` 找，必须是"UUID + 可选扩展名"的形式，而且 realpath 必须落在 `uploads/` 里面。`relative_path` 只是留作记录的字段。
 - 下载：文件头签名与声明的 MIME 一致（图片、MP4、MP3、PDF）才内联展示，其余一律 `attachment` + `application/octet-stream`。所有响应都带 `nosniff`；除内联 PDF 外都带 CSP sandbox。
 - 删除：先把文件 rename 到 `uploads/.trash/`，再删数据库行；删行失败就把文件挪回去；提交成功后才真正删掉 `.trash` 里的文件。
@@ -116,11 +117,14 @@ GET /api/files/[id] ──▶ buildFileResponse（流式返回）     DELETE /ap
 
 - `GET /api/todo` → `{todos, version}`：一条 SQL 读出，两者来自同一个快照。
 - `PUT /api/todo {baseVersion, items:[{id(UUID 形状), title, details, completed}]}`：锁住 `global_todo_state` 那一行，比较版本号。相同就整表替换并 `version+1`，返回 `{version}`；不同就返回 409，附带服务器上的 `{todos, version}`。
-- 新条目的 id 由客户端生成 UUID。收到 409 时，本地草稿保留在页面上，由用户决定是否载入服务器版本。
+- 页面自动保存（见第 10 节 `useAutosave`），只发送有内容的条目；一次只有一个保存在途，每次用上一次返回的 `version` 作为 `baseVersion`。
+- 新条目的 id 由客户端生成 UUID。收到 409 时停止自动保存，本地草稿保留在页面上，由用户决定是否载入服务器版本。
+- 已完成的条目显示在底部可折叠的"已完成"区，只读；取消勾选回到上面的列表。
 
 ### 8. 周期
 
-- 有效设置 = `cycle_settings`，但把锚点换成最近一条真实经期记录（`period_logs`）的开始日期；月历和"我的"页都通过 `getEffectiveCycleSettings()` 拿这个值。
+- 有效设置 = `cycle_settings`，但把锚点换成最近一条真实经期记录（`period_logs`）的开始日期；"今天"页、月历和"我的"页都通过 `getEffectiveCycleSettings()` 拿这个值。
+- 经期在"今天"页按天标记：`POST /api/period-days {date, on}` → `setPeriodDay()`。一个事务内锁表，`period_logs` 始终是互不相邻的区间：标记的日子挨着已有区间就延长它（正好连起两段就合并），取消标记就缩短或从中间拆成两段；结果超过 15 天返回 409 `{code: "too_long"}`。"我的 → 周期"里的区间列表仍用原来的 `/api/period-logs` 做修改、删除和补录整段。所有写入（含补录和修改）之后都会把重叠或相邻的区间合并成一段（`normalizePeriodLogs`），合并后超过 15 天就整体回滚并返回 409 `{code: "too_long"}`。
 - 校验统一在 `lib/validation.ts`：经期 1–15 天；经期天数 < 周期天数；身高 50–250 cm（整数）；体重 20–300 kg（最多一位小数）。数据库里也有对应的 CHECK 约束（NOT VALID：已有的旧数据不回溯检查）。
 
 ### 9. 天气
@@ -128,6 +132,19 @@ GET /api/files/[id] ──▶ buildFileResponse（流式返回）     DELETE /ap
 - 地点（城市名、坐标、时区）只在 `lib/app-location.json` 一处定义。
 - 日历页调用 `getWeatherForCalendar()`：缓存里有当天的快照就直接用；否则请求 Open-Meteo（超时 5 秒）并写入 `weather_snapshots`；请求失败时返回最近一份快照，标题显示"最近天气"，并标出快照日期。
 - `npm run weather:update` 走同样的抓取和写库逻辑，只在手动执行时运行（没有定时任务）。
+
+### 10. 界面外壳
+
+- 页面结构：三个标签页"今天"（`/today`，其他日期是 `/day/<日期>`）、"待办"（`/todo`）、"我的"（`/mine`）。"今天"页 = 一周日期条 + 当天经期开关 + 日记／饮食／健身卡片，点卡片进全屏编辑页（`/diary|diet|fitness/<日期>`），返回回到那一天。点月份标题进月历（`/calendar?month=&from=`），点日期回到那一天。旧地址 `/daily-record/<日期>` 和 `/mine/profile` 只做重定向。登录后默认进 `/today`，主屏幕应用也从 `/today` 启动。
+- `app/(protected)/layout.tsx` 鉴权后交给 `AppFrame`（`components/bottom-nav.tsx`）：只有三个标签页（含 `/day/*`）显示底部标签栏。
+- 保存：没有保存按钮。表单用 `lib/use-autosave.ts`，内容停止变化约 0.7 秒后保存：
+  - 同一个资源（如 `/api/diary/<日期>`）在整个标签页里只有一条保存队列，所以先后打开、关闭同一个编辑页时，保存也严格按先后顺序；队列只保留最新一份还没发出的内容。在应用内离开编辑页时，没存的改动交给这条队列，用普通请求继续发；真正关闭或刷新页面时再尽量用 `keepalive` 发一次（超过 60 KB 不发）。
+  - 日记、饮食、健身还把没存上的内容放在浏览器本地（localStorage）作草稿，存成功后删掉；下次打开同一页时如果草稿和服务器不同，就恢复草稿并接着保存。待办（有版本号）、资料和周期参数不用草稿。
+  - 每次保存成功都会在页面上发一个 `sprout:saved` 事件，"今天"页收到就刷新，所以从编辑页返回后卡片不会是旧的。
+  - 表单校验不通过（如资料里的身高超范围）时不发送。顶栏显示"保存中／已保存／没保存上 · 重试"；关闭页面前还有没存完的改动会提示。照片、文件、经期开关这类操作仍是点了立即生效。
+- 浏览器端的写请求都走 `lib/safe-fetch.ts`：网络失败变成 503 响应，走各表单已有的错误提示。
+- 颜色、字体等设计变量只在 `app/globals.css` 定义（浅色 + `prefers-color-scheme: dark`），组件里只用这些变量生成的 Tailwind 类（`bg-paper`、`text-ink-2`、`bg-period-soft` 等）。元素默认样式放在 `@layer base` 里，否则会盖过 Tailwind 工具类。
+- 共用的界面零件在 `components/ui.tsx`（按钮样式、顶栏、底部弹层、自增高文本框、带单位输入框）。
 
 ## 已接受的取舍
 

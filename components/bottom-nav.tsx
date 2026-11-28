@@ -2,49 +2,78 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, UserRound } from "lucide-react";
+import { CalendarDays, ListChecks, UserRound } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { useLanguage } from "@/components/providers/language-provider";
 import { cn } from "@/lib/utils";
 
-export function BottomNav() {
+// Top-level pages that show the tab bar. The day view counts as "Today" for any date.
+const isTodayTab = (pathname: string) => pathname === "/today" || pathname.startsWith("/day/");
+const NAV_HEIGHT = "calc(60px + env(safe-area-inset-bottom))";
+
+/** The tab bar shows on the three top-level pages only; detail pages use the full height. */
+function hasTabs(pathname: string) {
+  return isTodayTab(pathname) || pathname === "/todo" || pathname === "/mine";
+}
+
+export function AppFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const tabs = hasTabs(pathname);
+  const style = (tabs ? { "--nav-h": NAV_HEIGHT } : {}) as CSSProperties;
+
+  return (
+    <div style={style} className="min-h-dvh">
+      <main
+        className="app-main mx-auto flex w-full max-w-[520px] flex-col px-4"
+        style={
+          {
+            paddingTop: "env(safe-area-inset-top)",
+            "--main-pb": tabs ? `calc(${NAV_HEIGHT} + 24px)` : "calc(24px + env(safe-area-inset-bottom))",
+          } as CSSProperties
+        }
+      >
+        {children}
+      </main>
+      {tabs ? <BottomNav pathname={pathname} /> : null}
+    </div>
+  );
+}
+
+function BottomNav({ pathname }: { pathname: string }) {
   const { messages } = useLanguage();
   const items = [
-    {
-      href: "/calendar",
-      label: messages.nav.calendar,
-      icon: CalendarDays,
-      match: (value: string) => !value.startsWith("/mine"),
-    },
-    {
-      href: "/mine",
-      label: messages.nav.mine,
-      icon: UserRound,
-      match: (value: string) => value.startsWith("/mine"),
-    },
+    { href: "/today", label: messages.nav.today, icon: CalendarDays, active: isTodayTab(pathname) },
+    { href: "/todo", label: messages.nav.todo, icon: ListChecks, active: pathname === "/todo" },
+    { href: "/mine", label: messages.nav.mine, icon: UserRound, active: pathname === "/mine" },
   ];
 
   return (
-    <nav className="app-card sticky bottom-0 mt-auto flex items-center justify-around rounded-[26px] px-4 py-3">
-      {items.map((item) => {
-        const active = item.match(pathname);
-        const Icon = item.icon;
+    <nav
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper/90 backdrop-blur-md"
+      style={{ height: NAV_HEIGHT, paddingBottom: "env(safe-area-inset-bottom)" }}
+    >
+      <div className="mx-auto flex h-[60px] max-w-[520px] items-stretch">
+        {items.map((item) => {
+          const active = item.active;
+          const Icon = item.icon;
 
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={cn(
-              "flex min-w-24 flex-col items-center gap-1 rounded-2xl px-4 py-2 text-xs font-medium transition",
-              active ? "bg-[var(--app-primary)]/16 text-[var(--app-primary-deep)]" : "text-[var(--app-muted)]",
-            )}
-          >
-            <Icon className={cn("h-5 w-5", active && "scale-105")} />
-            <span>{item.label}</span>
-          </Link>
-        );
-      })}
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition",
+                active ? "text-ink" : "text-ink-3",
+              )}
+            >
+              <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.2 : 1.8} />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </div>
     </nav>
   );
 }

@@ -4,7 +4,17 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/server/session";
 
 // The only routes reachable without a session. Everything else, including every
 // /api route regardless of its path or file extension, requires a valid session.
-const PUBLIC_PATHS = new Set(["/login", "/api/login", "/favicon.ico"]);
+// The manifest and icons hold no personal data; iOS may fetch them without the
+// session cookie when the app is added to the home screen.
+const PUBLIC_PATHS = new Set([
+  "/login",
+  "/api/login",
+  "/favicon.ico",
+  "/manifest.webmanifest",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+]);
 
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -17,7 +27,7 @@ export async function proxy(request: NextRequest) {
       const session = await getSession(token).catch(() => null);
 
       if (session) {
-        return NextResponse.redirect(new URL("/calendar", request.url));
+        return NextResponse.redirect(new URL("/today", request.url));
       }
     }
 

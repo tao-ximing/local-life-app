@@ -7,31 +7,38 @@ import type { WeatherSnapshot } from "@/lib/types";
 // (also read by scripts/update-weather.mjs), so they cannot drift apart.
 const WEATHER_TIMEOUT_MS = 5000;
 
-function weatherCodeToSummary(code: number, lang: "zh" | "en" = "zh") {
-  const map: Record<number, [string, string]> = {
-    0: ["晴朗", "Clear"],
-    1: ["大致晴朗", "Mostly clear"],
-    2: ["局部多云", "Partly cloudy"],
-    3: ["阴天", "Overcast"],
-    45: ["有雾", "Foggy"],
-    48: ["有雾", "Foggy"],
-    51: ["毛毛雨", "Drizzle"],
-    53: ["小雨", "Light rain"],
-    55: ["中雨", "Rain"],
-    61: ["小雨", "Light rain"],
-    63: ["中雨", "Rain"],
-    65: ["大雨", "Heavy rain"],
-    71: ["小雪", "Light snow"],
-    73: ["降雪", "Snow"],
-    75: ["大雪", "Heavy snow"],
-    80: ["阵雨", "Showers"],
-    81: ["阵雨", "Showers"],
-    82: ["强阵雨", "Heavy showers"],
-    95: ["雷暴", "Thunderstorm"],
-  };
+const WEATHER_TEXT: Record<number, [string, string]> = {
+  0: ["晴朗", "Clear"],
+  1: ["大致晴朗", "Mostly clear"],
+  2: ["局部多云", "Partly cloudy"],
+  3: ["阴天", "Overcast"],
+  45: ["有雾", "Foggy"],
+  48: ["有雾", "Foggy"],
+  51: ["毛毛雨", "Drizzle"],
+  53: ["小雨", "Light rain"],
+  55: ["中雨", "Rain"],
+  61: ["小雨", "Light rain"],
+  63: ["中雨", "Rain"],
+  65: ["大雨", "Heavy rain"],
+  71: ["小雪", "Light snow"],
+  73: ["降雪", "Snow"],
+  75: ["大雪", "Heavy snow"],
+  80: ["阵雨", "Showers"],
+  81: ["阵雨", "Showers"],
+  82: ["强阵雨", "Heavy showers"],
+  95: ["雷暴", "Thunderstorm"],
+};
+const FALLBACK_TEXT: [string, string] = ["天气变化", "Changeable weather"];
 
-  const entry = map[code] ?? ["天气变化", "Changeable weather"];
+function weatherCodeToSummary(code: number, lang: "zh" | "en" = "zh") {
+  const entry = WEATHER_TEXT[code] ?? FALLBACK_TEXT;
   return lang === "zh" ? entry[0] : entry[1];
+}
+
+/** Snapshots store the Chinese summary; show it in the page language. */
+export function localizeWeatherSummary(summary: string, lang: "zh" | "en") {
+  const entry = [...Object.values(WEATHER_TEXT), FALLBACK_TEXT].find((pair) => pair.includes(summary));
+  return entry ? (lang === "zh" ? entry[0] : entry[1]) : summary;
 }
 
 export async function fetchWeatherSnapshot(): Promise<WeatherSnapshot> {

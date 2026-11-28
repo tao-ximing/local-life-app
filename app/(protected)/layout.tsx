@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 
-import { BottomNav } from "@/components/bottom-nav";
-import { MobileShell } from "@/components/mobile-shell";
+import { AppFrame } from "@/components/bottom-nav";
 import { getSessionFromCookies } from "@/lib/server/auth";
 
 export default async function ProtectedLayout({
@@ -15,10 +14,5 @@ export default async function ProtectedLayout({
     redirect("/login");
   }
 
-  return (
-    <MobileShell>
-      <main className="flex flex-1 flex-col gap-4">{children}</main>
-      <BottomNav />
-    </MobileShell>
-  );
+  return <AppFrame>{children}</AppFrame>;
 }

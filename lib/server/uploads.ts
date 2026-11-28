@@ -9,7 +9,8 @@ import { compressPhoto, renameExtension } from "@/lib/server/photo-compression.m
 import type { EntryType, UploadedFileItem } from "@/lib/types";
 import { IMAGE_TYPES, MAX_BATCH_FILES, MAX_FILE_BYTES } from "@/lib/upload-limits";
 
-export const UPLOAD_ROOT = path.join(process.cwd(), "uploads");
+// UPLOAD_DIR overrides the location (used by the isolated end-to-end test instance).
+export const UPLOAD_ROOT = process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : path.join(process.cwd(), "uploads");
 // Files being deleted are parked here until the database delete has committed.
 const TRASH_DIR = path.join(UPLOAD_ROOT, ".trash");
 

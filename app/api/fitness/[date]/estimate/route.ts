@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { isValidDateKey } from "@/lib/date";
+import { getMessages, type Messages } from "@/lib/i18n";
 import { runGeminiJson } from "@/lib/server/ai";
+import { getLanguage } from "@/lib/server/i18n";
 import {
   applyFitnessFormula,
   buildFitnessFormulaKey,
@@ -62,29 +64,31 @@ function buildEstimateSummary({
   cacheUsed,
   presetUsed,
   aiSummary,
+  text,
 }: {
   currentAiUsed: boolean;
   cacheUsed: boolean;
   presetUsed: boolean;
   aiSummary: string | null | undefined;
+  text: Messages["fitness"]["estimateSummaries"];
 }) {
   if (currentAiUsed && aiSummary?.trim()) {
     return aiSummary.trim();
   }
 
   if (currentAiUsed) {
-    return "Estimated from newly cached exercise formulas.";
+    return text.newFormulas;
   }
 
   if (cacheUsed && presetUsed) {
-    return "Estimated with cached formulas plus built-in movement heuristics.";
+    return text.cachedPlusPreset;
   }
 
   if (cacheUsed) {
-    return "Estimated from saved exercise formulas.";
+    return text.cached;
   }
 
-  return "Estimated with built-in movement heuristics.";
+  return text.preset;
 }
 
 function buildMethod({
@@ -319,7 +323,13 @@ Output the JSON now.
     estimate: {
       low: total.low,
       high: total.high,
-      summary: buildEstimateSummary({ currentAiUsed, cacheUsed, presetUsed, aiSummary }),
+      summary: buildEstimateSummary({
+        currentAiUsed,
+        cacheUsed,
+        presetUsed,
+        aiSummary,
+        text: getMessages(await getLanguage()).fitness.estimateSummaries,
+      }),
       method: buildMethod({ currentAiUsed, cacheUsed }),
     },
   });

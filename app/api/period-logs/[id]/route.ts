@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { deletePeriodLog, updatePeriodLog } from "@/lib/server/queries";
+import { deletePeriodLog, PeriodTooLongError, updatePeriodLog } from "@/lib/server/queries";
 import { periodRangeSchema } from "@/lib/validation";
 
 const paramsSchema = z.object({
@@ -25,7 +25,17 @@ export async function PUT(
     return NextResponse.json({ message: "Please enter a valid period range." }, { status: 400 });
   }
 
-  const periodLog = await updatePeriodLog(parsedParams.data.id, parsedBody.data);
+  let periodLog;
+
+  try {
+    periodLog = await updatePeriodLog(parsedParams.data.id, parsedBody.data);
+  } catch (error) {
+    if (error instanceof PeriodTooLongError) {
+      return NextResponse.json({ code: "too_long" }, { status: 409 });
+    }
+
+    throw error;
+  }
 
   if (!periodLog) {
     return NextResponse.json({ message: "This period record no longer exists." }, { status: 404 });

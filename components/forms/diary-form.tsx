@@ -1,111 +1,155 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { X } from "lucide-react";
+import { useState } from "react";
 
 import { ImageUploader } from "@/components/image-uploader";
 import { useLanguage } from "@/components/providers/language-provider";
+import { AutoTextarea, SaveIndicator, SectionLabel, TopBar, inputStyles, type EditorHeader } from "@/components/ui";
 import type { DiaryEntry, EntryMediaItem } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { sendJson } from "@/lib/safe-fetch";
+import { useAutosave } from "@/lib/use-autosave";
 
 export function DiaryForm({
+  header,
   recordDate,
   initialEntry,
   initialMedia,
 }: {
+  header: EditorHeader;
   recordDate: string;
   initialEntry: DiaryEntry | null;
   initialMedia: EntryMediaItem[];
 }) {
-  const router = useRouter();
   const { messages } = useLanguage();
   const [title, setTitle] = useState(initialEntry?.title ?? "");
   const [content, setContent] = useState(initialEntry?.content ?? "");
   const [mood, setMood] = useState(initialEntry?.mood ?? "");
-  const [tags, setTags] = useState((initialEntry?.tags ?? []).join(", "));
-  const [error, setError] = useState("");
-  const [isPending, startTransition] = useTransition();
+  const [tags, setTags] = useState<string[]>(initialEntry?.tags ?? []);
+  const [tagDraft, setTagDraft] = useState("");
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-
-    const response = await fetch(`/api/diary/${recordDate}`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
+  // Tags still being typed count as entered.
+  const entry = { title, content, mood, tags: tagDraft.split(/[,，、]/).reduce(withDraftTag, tags) };
+  const { status, retry } = useAutosave(
+    `/api/diary/${recordDate}`,
+    entry,
+    (value, { keepalive }) => sendJson(`/api/diary/${recordDate}`, "PUT", value, keepalive),
+    {
+      draft: true,
+      onRestore: (saved) => {
+        setTitle(saved.title);
+        setContent(saved.content);
+        setMood(saved.mood);
+        setTags(saved.tags);
+        setTagDraft("");
       },
-      body: JSON.stringify({
-        title,
-        content,
-        mood,
-        tags: tags
-          .split(",")
-          .map((value) => value.trim())
-          .filter(Boolean),
-      }),
-    });
+    },
+  );
 
-    if (!response.ok) {
-      setError(messages.diary.error);
-      return;
-    }
-
-    startTransition(() => {
-      router.push(`/daily-record/${recordDate}`);
-      router.refresh();
-    });
+  function commitTagDraft() {
+    setTags((current) => tagDraft.split(/[,，、]/).reduce(withDraftTag, current));
+    setTagDraft("");
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="app-card rounded-[28px] p-5">
-        <label className="mb-2 block text-sm font-medium text-[var(--app-muted)]">
-          {messages.diary.titleLabel}
-        </label>
-        <input
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder={messages.diary.titlePlaceholder}
-          className="w-full border-none bg-transparent px-0 py-1 text-2xl font-semibold text-[var(--app-text)] placeholder:text-[var(--app-muted)]/45"
-        />
-        <textarea
-          value={content}
-          onChange={(event) => setContent(event.target.value)}
-          placeholder={messages.diary.contentPlaceholder}
-          className="mt-4 min-h-72 w-full resize-none border-none bg-transparent text-base leading-7 text-[var(--app-text)] placeholder:text-[var(--app-muted)]/45"
-        />
-      </div>
+    <div>
+      <TopBar
+        {...header}
+        actions={<SaveIndicator status={status} labels={messages.autosave} onRetry={retry} />}
+      />
+      <input
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        placeholder={messages.diary.titlePlaceholder}
+        aria-label={messages.diary.titleLabel}
+        className="mt-4 min-h-12 w-full bg-transparent py-1 font-serif text-[26px] font-bold leading-tight"
+      />
+      <AutoTextarea
+        value={content}
+        onChange={(event) => setContent(event.target.value)}
+        placeholder={messages.diary.contentPlaceholder}
+        minRows={9}
+        className="mt-3 text-[16px] leading-8"
+      />
 
-      <div className="app-card rounded-[28px] p-5">
-        <label className="text-sm font-medium text-[var(--app-text)]">{messages.diary.moodLabel}</label>
+      <SectionLabel>{messages.diary.moodLabel}</SectionLabel>
+      <div className="flex flex-wrap gap-2">
+        {messages.diary.moodPresets.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            aria-pressed={mood === preset}
+            onClick={() => setMood(mood === preset ? "" : preset)}
+            className={cn(
+              "h-10 rounded-full border px-4 text-sm transition",
+              mood === preset ? "border-ink bg-ink text-paper" : "border-line bg-surface text-ink-2",
+            )}
+          >
+            {preset}
+          </button>
+        ))}
+      </div>
+      <input
+        value={mood}
+        onChange={(event) => setMood(event.target.value)}
+        className={cn(inputStyles, "mt-2")}
+        placeholder={messages.diary.moodPlaceholder}
+      />
+
+      <SectionLabel>{messages.diary.tagsLabel}</SectionLabel>
+      <div className="flex min-h-12 flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2">
+        {tags.map((tag) => (
+          <span key={tag} className="flex h-10 max-w-full min-w-0 items-center rounded-full bg-surface-2 pl-3 text-sm">
+            <span className="min-w-0 truncate">{tag}</span>
+            <button
+              type="button"
+              onClick={() => setTags((current) => current.filter((value) => value !== tag))}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-line"
+              aria-label={`${messages.common.delete} ${tag}`}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </span>
+        ))}
         <input
-          value={mood}
-          onChange={(event) => setMood(event.target.value)}
-          className="input-surface mt-2 w-full rounded-2xl px-4 py-3"
-          placeholder={messages.diary.moodPlaceholder}
-        />
-        <label className="mt-5 block text-sm font-medium text-[var(--app-text)]">
-          {messages.diary.tagsLabel}
-        </label>
-        <input
-          value={tags}
-          onChange={(event) => setTags(event.target.value)}
-          className="input-surface mt-2 w-full rounded-2xl px-4 py-3"
-          placeholder={messages.diary.tagsPlaceholder}
+          value={tagDraft}
+          onChange={(event) => {
+            const value = event.target.value;
+
+            if (/[,，、]/.test(value)) {
+              // Typed or pasted separators: everything before the last one becomes tags.
+              const parts = value.split(/[,，、]/);
+              const rest = parts.pop() ?? "";
+              setTags((current) => parts.reduce(withDraftTag, current));
+              setTagDraft(rest);
+            } else {
+              setTagDraft(value);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitTagDraft();
+            } else if (event.key === "Backspace" && !tagDraft && tags.length > 0) {
+              setTags((current) => current.slice(0, -1));
+            }
+          }}
+          onBlur={commitTagDraft}
+          className="h-10 min-w-24 flex-1 bg-transparent text-base"
+          placeholder={tags.length === 0 ? messages.diary.tagsPlaceholder : messages.diary.tagsAddPlaceholder}
         />
       </div>
 
       <ImageUploader recordDate={recordDate} entryType="diary" initialItems={initialMedia} />
 
-      {error ? <p className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-500">{error}</p> : null}
 
-      <button
-        type="submit"
-        disabled={isPending}
-        className="soft-ring w-full rounded-2xl bg-[var(--app-primary)] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[var(--app-primary-deep)] disabled:opacity-70"
-      >
-        {isPending ? messages.diary.saving : messages.diary.save}
-      </button>
-    </form>
+    </div>
   );
+}
+
+/** Adds the typed tag (separators stripped) unless it is empty or already present. */
+function withDraftTag(tags: string[], draft: string) {
+  const tag = draft.replace(/[,，、]/g, "").trim();
+  return tag && !tags.includes(tag) ? [...tags, tag] : tags;
 }

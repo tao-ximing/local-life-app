@@ -1,11 +1,12 @@
 "use client";
 
-import { Plus, Sparkles, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { ImageUploader } from "@/components/image-uploader";
+import { EstimateCard } from "@/components/estimate-card";
 import { useLanguage } from "@/components/providers/language-provider";
+import { AutoTextarea, ErrorNote, IconButton, SaveIndicator, SectionLabel, TopBar, UnitInput, buttonStyles, type EditorHeader } from "@/components/ui";
 import type {
   CalorieEstimate,
   EntryMediaItem,
@@ -13,7 +14,9 @@ import type {
   FitnessExerciseType,
   FitnessLog,
 } from "@/lib/types";
-import { formatEstimateRange } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { sendJson } from "@/lib/safe-fetch";
+import { useAutosave } from "@/lib/use-autosave";
 
 const ESTIMATE_REQUEST_TIMEOUT_MS = 45000;
 
@@ -38,58 +41,67 @@ function createDraftExercise(exerciseType: FitnessExerciseType): FitnessExercise
 }
 
 export function FitnessForm({
+  header,
   recordDate,
   initialLog,
   initialMedia,
 }: {
+  header: EditorHeader;
   recordDate: string;
   initialLog: FitnessLog | null;
   initialMedia: EntryMediaItem[];
 }) {
-  const router = useRouter();
-  const { lang, messages } = useLanguage();
+  const { messages } = useLanguage();
   const [summary, setSummary] = useState(initialLog?.summary ?? "");
   const [notes, setNotes] = useState(initialLog?.notes ?? "");
   const [exercises, setExercises] = useState<FitnessExercise[]>(initialLog?.exercises ?? []);
   const [estimate, setEstimate] = useState<CalorieEstimate | null>(initialLog?.calorieEstimate ?? null);
-  const [error, setError] = useState("");
-  const [isPending, startTransition] = useTransition();
+  // The estimate is kept when exercises change afterwards, but marked as out of date.
+  const [estimateStale, setEstimateStale] = useState(false);
+  const [estimateError, setEstimateError] = useState("");
   const [isEstimating, setIsEstimating] = useState(false);
-  // Bumped on every edit that affects the estimate. A response for an older
-  // revision is discarded so it can't overwrite edits made while waiting.
   const revisionRef = useRef(0);
+  const { status, retry } = useAutosave(
+    `/api/fitness/${recordDate}`,
+    { summary, notes, exercises, calorieEstimate: estimate },
+    (value, { keepalive }) => sendJson(`/api/fitness/${recordDate}`, "PUT", value, keepalive),
+    {
+      draft: true,
+      onRestore: (saved) => {
+        setSummary(saved.summary);
+        setNotes(saved.notes);
+        setExercises(saved.exercises);
+        setEstimate(saved.calorieEstimate);
+      },
+    },
+  );
+
+  function exercisesChanged() {
+    revisionRef.current += 1;
+    setEstimateStale(estimate !== null);
+  }
 
   function addExercise(exerciseType: FitnessExerciseType) {
-    revisionRef.current += 1;
-    setEstimate(null);
+    exercisesChanged();
     setExercises((current) => [...current, createDraftExercise(exerciseType)]);
   }
 
   function updateExercise(id: string, nextValue: Partial<FitnessExercise>) {
-    revisionRef.current += 1;
-    setEstimate(null);
+    exercisesChanged();
     setExercises((current) =>
       current.map((exercise) =>
-        exercise.id === id
-          ? {
-              ...exercise,
-              ...nextValue,
-              caloriesLow: null,
-              caloriesHigh: null,
-            }
-          : exercise,
+        exercise.id === id ? { ...exercise, ...nextValue, caloriesLow: null, caloriesHigh: null } : exercise,
       ),
     );
   }
 
   function removeExercise(id: string) {
-    revisionRef.current += 1;
-    setEstimate(null);
+    exercisesChanged();
     setExercises((current) => current.filter((exercise) => exercise.id !== id));
   }
 
   async function handleEstimate() {
-    setError("");
+    setEstimateError("");
     setIsEstimating(true);
     const revision = revisionRef.current;
     const controller = new AbortController();
@@ -98,293 +110,200 @@ export function FitnessForm({
     try {
       const response = await fetch(`/api/fitness/${recordDate}/estimate`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          summary,
-          notes,
-          exercises,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ summary, notes, exercises }),
         signal: controller.signal,
       });
 
       if (!response.ok) {
-        setError(response.status === 400 ? messages.fitness.estimateEmpty : messages.fitness.estimateError);
+        setEstimateError(response.status === 400 ? messages.fitness.estimateEmpty : messages.fitness.estimateError);
         return;
       }
 
-      const payload = (await response.json()) as {
-        exercises: FitnessExercise[];
-        estimate: CalorieEstimate | null;
-      };
+      const payload = (await response.json()) as { exercises: FitnessExercise[]; estimate: CalorieEstimate | null };
 
       if (revision !== revisionRef.current) {
-        setError(messages.fitness.estimateStale);
+        // Exercises edited while waiting: keep the edits, keep the total but flag it.
+        setEstimate(payload.estimate);
+        setEstimateStale(true);
         return;
       }
 
       setExercises(payload.exercises);
       setEstimate(payload.estimate);
+      setEstimateStale(false);
     } catch {
-      setError(messages.fitness.estimateError);
+      setEstimateError(messages.fitness.estimateError);
     } finally {
       window.clearTimeout(timeoutId);
       setIsEstimating(false);
     }
   }
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
+  const numberValue = (value: string) => (value ? Number(value) : null);
 
-    const response = await fetch(`/api/fitness/${recordDate}`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        summary,
-        notes,
-        exercises,
-        calorieEstimate: estimate,
-      }),
-    });
-
-    if (!response.ok) {
-      setError(messages.fitness.error);
-      return;
-    }
-
-    startTransition(() => {
-      router.push(`/daily-record/${recordDate}`);
-      router.refresh();
-    });
-  }
-
-  function renderExerciseCard(exercise: FitnessExercise) {
+  function renderExercise(exercise: FitnessExercise, index: number) {
     return (
-      <div key={exercise.id} className="rounded-[24px] bg-[var(--app-surface)] px-4 py-4">
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1 space-y-3">
-            <input
-              value={exercise.name}
-              onChange={(event) => updateExercise(exercise.id, { name: event.target.value })}
-              className="w-full rounded-2xl border border-[var(--app-line)] bg-white px-4 py-3 text-sm text-[var(--app-text)] placeholder:text-[var(--app-muted)]/45"
-              placeholder={messages.fitness.exerciseNamePlaceholder}
-            />
-
-            {exercise.exerciseType === "cardio" ? (
-              <div className="grid grid-cols-[1fr_auto] gap-3">
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  value={exercise.durationMinutes ?? ""}
-                  onChange={(event) =>
-                    updateExercise(exercise.id, {
-                      durationMinutes: event.target.value ? Number(event.target.value) : null,
-                    })
-                  }
-                  className="rounded-2xl border border-[var(--app-line)] bg-white px-3 py-3 text-sm text-[var(--app-text)]"
-                  placeholder={messages.fitness.duration}
-                />
-                <div className="flex items-center rounded-2xl border border-[var(--app-line)] bg-white px-4 text-sm font-medium text-[var(--app-muted)]">
-                  {messages.fitness.durationUnit}
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
-                    value={exercise.sets ?? ""}
-                    onChange={(event) =>
-                      updateExercise(exercise.id, {
-                        sets: event.target.value ? Number(event.target.value) : null,
-                      })
-                    }
-                    className="rounded-2xl border border-[var(--app-line)] bg-white px-3 py-3 text-sm text-[var(--app-text)]"
-                    placeholder={messages.fitness.sets}
-                  />
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
-                    value={exercise.repetitions ?? ""}
-                    onChange={(event) =>
-                      updateExercise(exercise.id, {
-                        repetitions: event.target.value ? Number(event.target.value) : null,
-                      })
-                    }
-                    className="rounded-2xl border border-[var(--app-line)] bg-white px-3 py-3 text-sm text-[var(--app-text)]"
-                    placeholder={messages.fitness.reps}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <input
-                    value={exercise.weightKg ?? ""}
-                    onChange={(event) =>
-                      updateExercise(exercise.id, {
-                        weightKg: event.target.value || null,
-                      })
-                    }
-                    className="rounded-2xl border border-[var(--app-line)] bg-white px-3 py-3 text-sm text-[var(--app-text)]"
-                    placeholder={messages.fitness.weight}
-                  />
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
-                    value={exercise.durationSeconds ?? ""}
-                    onChange={(event) =>
-                      updateExercise(exercise.id, {
-                        durationSeconds: event.target.value ? Number(event.target.value) : null,
-                      })
-                    }
-                    className="rounded-2xl border border-[var(--app-line)] bg-white px-3 py-3 text-sm text-[var(--app-text)]"
-                    placeholder={messages.fitness.seconds}
-                  />
-                </div>
-              </div>
-            )}
-
-            {exercise.caloriesLow !== null && exercise.caloriesHigh !== null ? (
-              <p className="text-xs font-medium text-[var(--app-primary-deep)]">
-                {formatEstimateRange(
-                  {
-                    low: exercise.caloriesLow,
-                    high: exercise.caloriesHigh,
-                    summary: "",
-                    method: "formula",
-                  },
-                  lang,
-                )}
-              </p>
-            ) : null}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => removeExercise(exercise.id)}
-            className="shrink-0 rounded-full p-2 text-[var(--app-muted)] transition hover:bg-rose-50 hover:text-rose-500"
-            aria-label={messages.todo.deleteAria}
-          >
+      <div key={exercise.id} className={cn("px-4 py-3", index > 0 && "border-t border-line")}>
+        <div className="flex items-center gap-2">
+          <input
+            value={exercise.name}
+            onChange={(event) => updateExercise(exercise.id, { name: event.target.value })}
+            className="h-10 min-w-0 flex-1 bg-transparent text-base font-medium"
+            placeholder={messages.fitness.exerciseNamePlaceholder}
+            aria-label={messages.fitness.exerciseName}
+          />
+          {exercise.caloriesLow !== null && exercise.caloriesHigh !== null ? (
+            <span className="shrink-0 text-xs text-accent tabular-nums">
+              {exercise.caloriesLow}–{exercise.caloriesHigh} {messages.common.calories}
+            </span>
+          ) : null}
+          <IconButton label={messages.fitness.deleteExercise} onClick={() => removeExercise(exercise.id)} className="-mr-2 text-ink-3">
             <Trash2 className="h-4 w-4" />
-          </button>
+          </IconButton>
         </div>
+
+        {exercise.exerciseType === "cardio" ? (
+          <div className="mt-1 grid grid-cols-2 gap-2">
+            <UnitInput
+              unit={messages.fitness.durationUnit}
+              type="number"
+              inputMode="numeric"
+              min="0"
+              value={exercise.durationMinutes ?? ""}
+              onChange={(event) => updateExercise(exercise.id, { durationMinutes: numberValue(event.target.value) })}
+              placeholder="30"
+              aria-label={messages.fitness.duration}
+            />
+          </div>
+        ) : (
+          <div className="mt-1 grid grid-cols-2 gap-2">
+            <UnitInput
+              unit={messages.fitness.setsUnit}
+              type="number"
+              inputMode="numeric"
+              min="0"
+              value={exercise.sets ?? ""}
+              onChange={(event) => updateExercise(exercise.id, { sets: numberValue(event.target.value) })}
+              placeholder="3"
+              aria-label={messages.fitness.sets}
+            />
+            <UnitInput
+              unit={messages.fitness.repsUnit}
+              type="number"
+              inputMode="numeric"
+              min="0"
+              value={exercise.repetitions ?? ""}
+              onChange={(event) => updateExercise(exercise.id, { repetitions: numberValue(event.target.value) })}
+              placeholder="12"
+              aria-label={messages.fitness.reps}
+            />
+            <UnitInput
+              unit="kg"
+              inputMode="text"
+              value={exercise.weightKg ?? ""}
+              onChange={(event) => updateExercise(exercise.id, { weightKg: event.target.value || null })}
+              placeholder="40,50"
+              aria-label={messages.fitness.weight}
+            />
+            <UnitInput
+              unit={messages.fitness.secondsUnit}
+              type="number"
+              inputMode="numeric"
+              min="0"
+              value={exercise.durationSeconds ?? ""}
+              onChange={(event) => updateExercise(exercise.id, { durationSeconds: numberValue(event.target.value) })}
+              placeholder="—"
+              aria-label={messages.fitness.seconds}
+            />
+          </div>
+        )}
       </div>
     );
   }
 
   function renderSection(exerciseType: FitnessExerciseType) {
     const sectionExercises = exercises.filter((exercise) => exercise.exerciseType === exerciseType);
-    const title = exerciseType === "cardio" ? messages.fitness.cardio : messages.fitness.strength;
-    const hint = exerciseType === "cardio" ? messages.fitness.cardioHint : messages.fitness.strengthHint;
-    const emptyText = exerciseType === "cardio" ? messages.fitness.emptyCardio : messages.fitness.emptyStrength;
-    const addLabel = exerciseType === "cardio" ? messages.fitness.addCardio : messages.fitness.addStrength;
+    const isCardio = exerciseType === "cardio";
 
     return (
-      <div className="rounded-[24px] bg-[var(--app-surface)]/55 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold text-[var(--app-text)]">{title}</p>
-            <p className="mt-1 text-xs leading-5 text-[var(--app-muted)]">{hint}</p>
-          </div>
+      <section>
+        <SectionLabel
+          aside={
+            <button type="button" onClick={() => addExercise(exerciseType)} className={cn(buttonStyles.soft, "-my-2 px-3")}>
+              <Plus className="h-4 w-4" />
+              {isCardio ? messages.fitness.addCardio : messages.fitness.addStrength}
+            </button>
+          }
+        >
+          {isCardio ? messages.fitness.cardio : messages.fitness.strength}
+        </SectionLabel>
+        {sectionExercises.length > 0 ? (
+          <div className="rounded-3xl border border-line bg-surface">{sectionExercises.map(renderExercise)}</div>
+        ) : (
           <button
             type="button"
             onClick={() => addExercise(exerciseType)}
-            className="inline-flex items-center gap-2 rounded-full bg-[var(--app-primary)]/12 px-4 py-2 text-sm font-medium text-[var(--app-primary-deep)]"
+            className="w-full rounded-3xl border border-dashed border-line px-4 py-4 text-left text-sm leading-6 text-ink-2"
           >
-            <Plus className="h-4 w-4" />
-            {addLabel}
+            {isCardio ? messages.fitness.emptyCardio : messages.fitness.emptyStrength}
           </button>
-        </div>
-
-        {sectionExercises.length > 0 ? (
-          <div className="mt-4 space-y-3">{sectionExercises.map((exercise) => renderExerciseCard(exercise))}</div>
-        ) : (
-          <p className="mt-4 rounded-2xl border border-dashed border-[var(--app-line)] bg-white/70 px-4 py-4 text-sm leading-6 text-[var(--app-muted)]">
-            {emptyText}
-          </p>
         )}
-      </div>
+      </section>
     );
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="app-card rounded-[28px] p-5">
-        <label className="mb-2 block text-sm font-medium text-[var(--app-text)]">
-          {messages.fitness.summary}
-        </label>
-        <textarea
-          value={summary}
-          onChange={(event) => setSummary(event.target.value)}
-          className="min-h-24 w-full resize-none border-none bg-transparent text-sm leading-6 text-[var(--app-text)] placeholder:text-[var(--app-muted)]/45"
-          placeholder={messages.fitness.summaryPlaceholder}
+    <div>
+      <TopBar
+        {...header}
+        actions={<SaveIndicator status={status} labels={messages.autosave} onRetry={retry} />}
+      />
+      <AutoTextarea
+        value={summary}
+        onChange={(event) => setSummary(event.target.value)}
+        placeholder={messages.fitness.summaryPlaceholder}
+        aria-label={messages.fitness.summary}
+        minRows={1}
+        className="mt-4 min-h-11 py-1.5 font-serif text-[22px] font-bold leading-snug"
+      />
+
+      {renderSection("cardio")}
+      {renderSection("strength")}
+
+      <SectionLabel>{messages.fitness.notes}</SectionLabel>
+      <AutoTextarea
+        value={notes}
+        onChange={(event) => setNotes(event.target.value)}
+        placeholder={messages.fitness.notesPlaceholder}
+        minRows={2}
+        className="rounded-3xl border border-line bg-surface px-4 py-3"
+      />
+
+      <div className="mt-6">
+        <EstimateCard
+          label={messages.fitness.estimateLabel}
+          estimate={estimate}
+          emptyText={messages.fitness.estimateEmpty}
+          privacyText={messages.fitness.estimatePrivacy}
+          buttonLabel={messages.fitness.estimateButton}
+          retryLabel={messages.common.reestimate}
+          estimatingLabel={messages.common.estimating}
+          unit={messages.common.calories}
+          staleLabel={estimateStale ? messages.common.estimateOutdated : undefined}
+          isEstimating={isEstimating}
+          onEstimate={handleEstimate}
         />
-
-        <label className="mb-2 mt-4 block text-sm font-medium text-[var(--app-text)]">
-          {messages.fitness.notes}
-        </label>
-        <textarea
-          value={notes}
-          onChange={(event) => setNotes(event.target.value)}
-          className="min-h-28 w-full resize-none border-none bg-transparent text-sm leading-6 text-[var(--app-text)] placeholder:text-[var(--app-muted)]/45"
-          placeholder={messages.fitness.notesPlaceholder}
-        />
       </div>
 
-      <div className="app-card rounded-[28px] p-5">
-        <p className="text-sm font-semibold text-[var(--app-text)]">{messages.fitness.exercises}</p>
-        <div className="mt-4 space-y-4">
-          {renderSection("cardio")}
-          {renderSection("strength")}
+      {estimateError ? (
+        <div className="mt-3">
+          <ErrorNote>{estimateError}</ErrorNote>
         </div>
-      </div>
-
-      <div className="app-card rounded-[24px] p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold text-[var(--app-text)]">{messages.fitness.estimateLabel}</p>
-            <p className="mt-1 text-sm text-[var(--app-muted)]">
-              {estimate ? formatEstimateRange(estimate, lang) : messages.fitness.estimateEmpty}
-            </p>
-            {estimate?.summary ? (
-              <p className="mt-2 text-xs leading-5 text-[var(--app-muted)]">{estimate.summary}</p>
-            ) : null}
-            {!estimate ? (
-              <p className="mt-2 text-xs leading-5 text-[var(--app-muted)]">{messages.fitness.estimatePrivacy}</p>
-            ) : null}
-          </div>
-          {!estimate ? (
-            <button
-              type="button"
-              onClick={handleEstimate}
-              disabled={isEstimating}
-              className="inline-flex items-center gap-2 rounded-full bg-[var(--app-primary)]/12 px-4 py-2 text-sm font-medium text-[var(--app-primary-deep)] transition hover:bg-[var(--app-primary)]/18 disabled:opacity-60"
-            >
-              <Sparkles className="h-4 w-4" />
-              {isEstimating ? messages.common.estimating : messages.fitness.estimateButton}
-            </button>
-          ) : null}
-        </div>
-      </div>
+      ) : null}
 
       <ImageUploader recordDate={recordDate} entryType="fitness" initialItems={initialMedia} />
 
-      {error ? <p className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-500">{error}</p> : null}
-
-      <button
-        type="submit"
-        disabled={isPending || isEstimating}
-        className="soft-ring w-full rounded-2xl bg-[var(--app-primary)] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[var(--app-primary-deep)] disabled:opacity-70"
-      >
-        {isPending ? messages.fitness.saving : messages.fitness.save}
-      </button>
-    </form>
+    </div>
   );
 }

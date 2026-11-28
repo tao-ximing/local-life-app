@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { useLanguage } from "@/components/providers/language-provider";
+import { safeFetch } from "@/lib/safe-fetch";
 
 export function LogoutButton() {
   const router = useRouter();
@@ -14,7 +15,7 @@ export function LogoutButton() {
   async function handleLogout() {
     setError("");
 
-    const response = await fetch("/api/logout", { method: "POST" });
+    const response = await safeFetch("/api/logout", { method: "POST" });
 
     if (!response.ok) {
       setError(messages.mine.logoutError);
@@ -33,11 +34,11 @@ export function LogoutButton() {
         type="button"
         onClick={handleLogout}
         disabled={isPending}
-        className="w-full rounded-2xl border border-[var(--app-line)] bg-white px-4 py-3 text-sm font-medium text-[var(--app-text)] transition hover:bg-[var(--app-primary)]/8 disabled:opacity-60"
+        className="h-12 w-full rounded-3xl border border-line bg-surface text-[15px] font-medium text-danger transition active:scale-[0.99] disabled:opacity-60"
       >
         {isPending ? messages.mine.loggingOut : messages.mine.logout}
       </button>
-      {error ? <p className="text-center text-xs text-rose-500">{error}</p> : null}
+      {error ? <p className="text-center text-xs text-danger">{error}</p> : null}
     </div>
   );
 }

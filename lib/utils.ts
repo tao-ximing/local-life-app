@@ -82,14 +82,14 @@ export function isBlankRecord(values: Array<string | null | undefined>) {
   return values.every((value) => !value || !value.trim());
 }
 
-const SAFE_NEXT_PREFIXES = ["/calendar", "/daily-record/", "/diary/", "/diet/", "/fitness/", "/todo", "/mine"];
+const SAFE_NEXT_PREFIXES = ["/today", "/day/", "/calendar", "/daily-record/", "/diary/", "/diet/", "/fitness/", "/todo", "/mine"];
 
 /**
  * Validates a post-login redirect target. Only same-origin, in-app relative paths
  * are allowed; anything else (absolute URLs, protocol-relative URLs, javascript:,
  * backslash tricks) falls back to /calendar.
  */
-export function safeNextPath(next: string | null | undefined, fallback = "/calendar") {
+export function safeNextPath(next: string | null | undefined, fallback = "/today") {
   if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) {
     return fallback;
   }

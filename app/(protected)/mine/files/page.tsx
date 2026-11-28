@@ -1,5 +1,5 @@
 import { FilesManager } from "@/components/files-manager";
-import { PageHeader } from "@/components/page-header";
+import { TopBar } from "@/components/ui";
 import { getMessages } from "@/lib/i18n";
 import { getLanguage } from "@/lib/server/i18n";
 import { listUploadedFiles } from "@/lib/server/queries";
@@ -11,9 +11,9 @@ export default async function FilesPage() {
 
   return (
     <>
-      <PageHeader
+      <TopBar
         title={messages.files.title}
-        description={messages.files.description}
+        subtitle={messages.files.description}
         backHref="/mine"
         backLabel={messages.meta.back}
       />

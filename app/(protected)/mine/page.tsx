@@ -1,62 +1,95 @@
 import Link from "next/link";
-import { ChevronRight, FileText, HeartPulse, UserRound } from "lucide-react";
+import { ChevronRight, Download, FolderOpen, HeartPulse, Languages, type LucideIcon } from "lucide-react";
 
+import { PHASE_SOLID } from "@/components/calendar/month-calendar";
+import { ExportRangeSheet } from "@/components/export-panel";
+import { ProfileForm } from "@/components/forms/profile-form";
+import { LanguageToggle } from "@/components/language-toggle";
 import { LogoutButton } from "@/components/logout-button";
-import { PageHeader } from "@/components/page-header";
-import { getCycleStatusLabel } from "@/lib/date";
+import { PageTitle, SectionLabel } from "@/components/ui";
+import { getCycleStatus } from "@/lib/date";
 import { getMessages } from "@/lib/i18n";
 import { getLanguage } from "@/lib/server/i18n";
 import { getEffectiveCycleSettings, getProfile } from "@/lib/server/queries";
+import { cn } from "@/lib/utils";
+
+const rowClass = "flex w-full items-center gap-3 px-4 py-3.5 text-left";
+
+function RowIcon({ icon: Icon }: { icon: LucideIcon }) {
+  return (
+    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-2">
+      <Icon className="h-[18px] w-[18px]" />
+    </span>
+  );
+}
 
 export default async function MinePage() {
   const lang = await getLanguage();
   const messages = getMessages(lang);
   const [profile, cycle] = await Promise.all([getProfile(), getEffectiveCycleSettings()]);
-  const cycleStatus = getCycleStatusLabel(cycle.settings, lang);
-  const entries = [
-    { href: "/mine/profile", label: messages.mine.profile, icon: UserRound },
-    { href: "/mine/cycle-settings", label: messages.mine.cycleSettings, icon: HeartPulse },
-    { href: "/mine/files", label: messages.mine.files, icon: FileText },
-  ];
+  const status = getCycleStatus(cycle.settings);
 
   return (
     <>
-      <PageHeader title={messages.mine.title} description={messages.mine.description} />
+      <PageTitle>{messages.mine.title}</PageTitle>
 
-      <section className="app-card rounded-[30px] p-5">
-        <p className="text-xs font-medium uppercase tracking-[0.22em] text-[var(--app-muted)]">
-          {messages.mine.spaceLabel}
-        </p>
-        <h2 className="mt-3 text-xl font-semibold text-[var(--app-text)]">{profile.nickname}</h2>
-        <p className="mt-2 text-sm leading-6 text-[var(--app-muted)]">
-          {messages.mine.cyclePrefix}{" "}
-          <span className="font-medium text-[var(--app-primary-deep)]">{cycleStatus}</span>
-        </p>
-      </section>
-
-      <div className="space-y-3">
-        {entries.map((entry) => {
-          const Icon = entry.icon;
-
-          return (
-            <Link
-              key={entry.href}
-              href={entry.href}
-              className="app-card flex items-center justify-between rounded-[24px] px-4 py-4 transition hover:-translate-y-0.5"
-            >
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--app-primary)]/14 text-[var(--app-primary-deep)]">
-                  <Icon className="h-5 w-5" />
-                </div>
-                <span className="text-sm font-medium text-[var(--app-text)]">{entry.label}</span>
-              </div>
-              <ChevronRight className="h-5 w-5 text-[var(--app-muted)]" />
-            </Link>
-          );
-        })}
+      <div className="mt-3 flex items-center gap-4">
+        <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-ink font-serif text-xl font-bold text-paper">
+          {profile.nickname.trim().slice(0, 1).toUpperCase() || "S"}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-serif text-xl font-bold">{profile.nickname}</span>
+          <span className="mt-0.5 flex items-center gap-1.5 text-sm text-ink-2">
+            <span className={cn("h-2 w-2 rounded-full", PHASE_SOLID[status.phase])} />
+            {messages.cycle.phases[status.phase]} · {messages.calendar.cycleDay.replace("{day}", String(status.dayInCycle))}
+          </span>
+        </span>
       </div>
 
-      <LogoutButton />
+      <ProfileForm initialProfile={profile} />
+
+      <SectionLabel>{messages.mine.cycleSection}</SectionLabel>
+      <div className="rounded-3xl border border-line bg-surface">
+        <Link href="/mine/cycle-settings" className={rowClass}>
+          <RowIcon icon={HeartPulse} />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px]">{messages.mine.cycleSettings}</span>
+            <span className="block text-xs text-ink-2">
+              {messages.mine.cycleSummary
+                .replace("{cycle}", String(cycle.settings.cycleLength))
+                .replace("{period}", String(cycle.settings.periodLength))}
+            </span>
+          </span>
+          <ChevronRight className="h-4 w-4 text-ink-3" />
+        </Link>
+      </div>
+
+      <SectionLabel>{messages.mine.dataSection}</SectionLabel>
+      <div className="rounded-3xl border border-line bg-surface">
+        <ExportRangeSheet className={rowClass}>
+          <RowIcon icon={Download} />
+          <span className="flex-1 text-[15px]">{messages.mine.export}</span>
+          <ChevronRight className="h-4 w-4 text-ink-3" />
+        </ExportRangeSheet>
+        <Link href="/mine/files" className={cn(rowClass, "border-t border-line")}>
+          <RowIcon icon={FolderOpen} />
+          <span className="flex-1 text-[15px]">{messages.mine.files}</span>
+          <ChevronRight className="h-4 w-4 text-ink-3" />
+        </Link>
+      </div>
+
+      <SectionLabel>{messages.mine.systemSection}</SectionLabel>
+      <div className="rounded-3xl border border-line bg-surface">
+        <div className={rowClass}>
+          <RowIcon icon={Languages} />
+          <span className="flex-1 text-[15px]">{messages.language.toggleLabel}</span>
+          <LanguageToggle />
+        </div>
+      </div>
+
+      <div className="mt-3">
+        <LogoutButton />
+      </div>
     </>
   );
 }

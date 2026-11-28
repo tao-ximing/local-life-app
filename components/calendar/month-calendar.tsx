@@ -1,141 +1,171 @@
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
-import type { CalendarDay } from "@/lib/types";
+import type { CalendarDay, CyclePhase } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-function getPhaseClassName(day: CalendarDay) {
-  switch (day.cyclePhase) {
-    case "menstrual":
-      return "bg-[var(--app-period)]/75";
-    case "follicular":
-      return "bg-[var(--app-follicular)]";
-    case "ovulationWindow":
-      return "bg-[var(--app-ovulation)]";
-    case "luteal":
-      return "bg-[var(--app-luteal)]";
-    default:
-      return "";
-  }
-}
+export const PHASE_SOFT: Record<CyclePhase, string> = {
+  menstrual: "bg-period-soft",
+  follicular: "bg-follicular-soft",
+  ovulationWindow: "bg-ovulation-soft",
+  luteal: "bg-luteal-soft",
+};
 
-function getRecordedPeriodAccent(day: CalendarDay) {
-  if (!day.isRecordedPeriod) {
+export const PHASE_SOLID: Record<CyclePhase, string> = {
+  menstrual: "bg-period",
+  follicular: "bg-follicular",
+  ovulationWindow: "bg-ovulation",
+  luteal: "bg-luteal",
+};
+
+/** Same key on neighbouring days joins their ribbons into one band. */
+function ribbonKey(day: CalendarDay | undefined) {
+  if (!day) {
     return "";
   }
 
-  return "ring-2 ring-rose-300/95 ring-offset-1 ring-offset-white";
+  return day.isRecordedPeriod ? "recorded" : day.cyclePhase;
+}
+
+function MonthArrow({
+  monthKey,
+  from,
+  label,
+  children,
+}: {
+  monthKey: string | null;
+  from?: string;
+  label: string;
+  children: React.ReactNode;
+}) {
+  const className = "flex h-10 w-10 items-center justify-center rounded-full text-ink transition hover:bg-surface-2";
+
+  if (!monthKey) {
+    return (
+      <span className={cn(className, "opacity-30")} aria-disabled="true" aria-label={label}>
+        {children}
+      </span>
+    );
+  }
+
+  return (
+    <Link href={{ pathname: "/calendar", query: from ? { month: monthKey, from } : { month: monthKey } }} className={className} aria-label={label}>
+      {children}
+    </Link>
+  );
 }
 
 export function MonthCalendar({
-  monthLabel,
   monthKey,
+  monthName,
+  year,
   prevMonthKey,
   nextMonthKey,
   days,
-  sectionLabel,
   weekLabels,
   prevMonthLabel,
   nextMonthLabel,
-  legendTitle,
   legendItems,
+  todayHref,
+  todayLabel,
+  from,
 }: {
-  monthLabel: string;
   monthKey: string;
+  monthName: string;
+  year: string;
   /** null at the edge of the supported date range: the arrow is shown disabled. */
   prevMonthKey: string | null;
   nextMonthKey: string | null;
   days: CalendarDay[];
-  sectionLabel: string;
   weekLabels: readonly string[];
   prevMonthLabel: string;
   nextMonthLabel: string;
-  legendTitle: string;
   legendItems: Array<{ key: string; label: string; swatchClassName: string }>;
+  /** Link back to the current month; shown only when viewing another month. */
+  todayHref: string | null;
+  todayLabel: string;
+  /** Day the month view was opened from; kept while changing months so "back" returns there. */
+  from?: string;
 }) {
   return (
-    <section className="app-card rounded-[30px] p-5">
-      <div className="mb-5 flex items-center justify-between">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-[0.22em] text-[var(--app-muted)]">
-            {sectionLabel}
-          </p>
-          <h2 className="page-title mt-1 text-4xl font-semibold text-[var(--app-text)]">
-            {monthLabel}
-          </h2>
+    <section>
+      <div className="flex flex-wrap items-end justify-between gap-y-2 pb-4 pt-6">
+        <div className="flex min-w-0 items-baseline gap-3">
+          <h1 className="font-serif text-[34px] font-bold leading-none tracking-tight">{monthName}</h1>
+          <span className="font-numeral text-2xl leading-none text-ink-3">{year}</span>
         </div>
-        <div className="flex items-center gap-2">
-          {prevMonthKey ? (
-            <Link
-              href={{ pathname: "/calendar", query: { month: prevMonthKey } }}
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--app-text)] ring-1 ring-[var(--app-line)] transition hover:bg-[var(--app-primary)]/10"
-              aria-label={prevMonthLabel}
-            >
-              <ChevronLeft className="h-5 w-5" />
+        <div className="-mr-2 ml-auto flex items-center">
+          {todayHref ? (
+            <Link href={todayHref} className="mr-1 flex h-10 items-center rounded-full bg-surface-2 px-4 text-xs font-medium">
+              {todayLabel}
             </Link>
-          ) : (
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--app-text)] ring-1 ring-[var(--app-line)] transition hover:bg-[var(--app-primary)]/10 opacity-40" aria-disabled="true" aria-label={prevMonthLabel}>
-              <ChevronLeft className="h-5 w-5" />
-            </span>
-          )}
-          {nextMonthKey ? (
-            <Link
-              href={{ pathname: "/calendar", query: { month: nextMonthKey } }}
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--app-text)] ring-1 ring-[var(--app-line)] transition hover:bg-[var(--app-primary)]/10"
-              aria-label={nextMonthLabel}
-            >
-              <ChevronRight className="h-5 w-5" />
-            </Link>
-          ) : (
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--app-text)] ring-1 ring-[var(--app-line)] transition hover:bg-[var(--app-primary)]/10 opacity-40" aria-disabled="true" aria-label={nextMonthLabel}>
-              <ChevronRight className="h-5 w-5" />
-            </span>
-          )}
+          ) : null}
+          <MonthArrow monthKey={prevMonthKey} from={from} label={prevMonthLabel}>
+            <ChevronLeft className="h-5 w-5" />
+          </MonthArrow>
+          <MonthArrow monthKey={nextMonthKey} from={from} label={nextMonthLabel}>
+            <ChevronRight className="h-5 w-5" />
+          </MonthArrow>
         </div>
       </div>
 
-      <div className="grid grid-cols-7 gap-2 text-center text-xs font-medium text-[var(--app-muted)]">
+      <div className="grid grid-cols-7 pb-1 text-center text-[11px] font-medium text-ink-3">
         {weekLabels.map((label) => (
-          <div key={label} className="py-2">
-            {label}
+          <div key={label}>{label}</div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-7 gap-y-1">
+        {days.map((day, index) => {
+          const key = ribbonKey(day);
+          const column = index % 7;
+          const joinsLeft = column > 0 && ribbonKey(days[index - 1]) === key;
+          const joinsRight = column < 6 && ribbonKey(days[index + 1]) === key;
+
+          return (
+            <Link
+              key={`${monthKey}-${day.date}`}
+              href={`/day/${day.date}`}
+              aria-label={day.date}
+              className={cn(
+                "group relative flex h-[58px] flex-col items-center pt-1.5 transition",
+              )}
+            >
+              <span
+                className={cn(
+                  "flex h-8 w-8 items-center justify-center rounded-full text-[15px] tabular-nums transition group-hover:bg-surface-2",
+                  !day.isCurrentMonth && "text-ink-3",
+                  day.isToday && "bg-ink font-semibold text-paper group-hover:bg-ink",
+                )}
+              >
+                {day.label}
+              </span>
+              <span
+                className={cn("mt-1 h-1 w-1 rounded-full", day.hasEntry ? "bg-accent" : "bg-transparent")}
+                aria-hidden
+              />
+              <span
+                aria-hidden
+                className={cn(
+                  "absolute inset-x-0 bottom-1 h-[5px]",
+                  day.isRecordedPeriod ? "bg-period" : PHASE_SOFT[day.cyclePhase],
+                  !day.isCurrentMonth && "opacity-40",
+                  !joinsLeft && "ml-1 rounded-l-full",
+                  !joinsRight && "mr-1 rounded-r-full",
+                )}
+              />
+            </Link>
+          );
+        })}
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 px-1">
+        {legendItems.map((item) => (
+          <div key={item.key} className="flex items-center gap-1.5 text-[11px] text-ink-2">
+            <span className={cn("h-[5px] w-3.5 rounded-full", item.swatchClassName)} />
+            {item.label}
           </div>
         ))}
-      </div>
-
-      <div className="mt-2 grid grid-cols-7 gap-2">
-        {days.map((day) => (
-          <Link
-            key={`${monthKey}-${day.date}`}
-            href={`/daily-record/${day.date}`}
-            className={cn(
-              "relative flex aspect-square items-center justify-center rounded-2xl text-sm transition",
-              day.isCurrentMonth ? "text-[var(--app-text)]" : "text-[var(--app-muted)]/55",
-              getPhaseClassName(day),
-              getRecordedPeriodAccent(day),
-              day.isToday && "ring-2 ring-[var(--app-primary)]/70",
-              !day.isToday && "hover:brightness-[0.98]",
-            )}
-          >
-            <span>{day.label}</span>
-            {day.hasEntry ? (
-              <span className="absolute bottom-2 h-1.5 w-1.5 rounded-full bg-[var(--app-primary-deep)]" />
-            ) : null}
-          </Link>
-        ))}
-      </div>
-
-      <div className="mt-5 rounded-[24px] bg-[rgba(255,255,255,0.72)] px-4 py-3 ring-1 ring-[var(--app-line)]">
-        <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-[var(--app-muted)]">
-          {legendTitle}
-        </p>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {legendItems.map((item) => (
-            <div key={item.key} className="flex items-center gap-2 rounded-full bg-white/70 px-3 py-2">
-              <span className={cn("h-3 w-3 rounded-full ring-1 ring-black/5", item.swatchClassName)} />
-              <span className="text-xs text-[var(--app-text)]">{item.label}</span>
-            </div>
-          ))}
-        </div>
       </div>
     </section>
   );

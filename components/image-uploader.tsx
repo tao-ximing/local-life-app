@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
 
 import { useLanguage } from "@/components/providers/language-provider";
+import { ErrorNote, SectionLabel } from "@/components/ui";
 import { uploadBatch } from "@/lib/upload-limits";
 import type { EntryMediaItem, EntryType } from "@/lib/types";
 
@@ -67,6 +68,10 @@ export function ImageUploader({
   }
 
   async function handleDelete(id: string) {
+    if (!window.confirm(messages.images.deleteConfirm)) {
+      return;
+    }
+
     setError("");
     setIsBusy(true);
 
@@ -89,59 +94,65 @@ export function ImageUploader({
   }
 
   return (
-    <section className="app-card rounded-[28px] p-5">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-sm font-semibold text-[var(--app-text)]">{messages.images.title}</p>
-          <p className="mt-1 text-sm leading-6 text-[var(--app-muted)]">
-            {messages.images.description}
-          </p>
-        </div>
-        {isBusy ? <span className="text-xs text-[var(--app-muted)]">{messages.images.syncing}</span> : null}
-      </div>
+    <section>
+      <SectionLabel aside={isBusy ? <span className="text-xs text-ink-3">{messages.images.syncing}</span> : null}>
+        {messages.images.title}
+      </SectionLabel>
 
-      <div className="mt-4 grid grid-cols-3 gap-3">
-        <button
-          type="button"
-          onClick={() => inputRef.current?.click()}
-          className="flex aspect-square flex-col items-center justify-center rounded-[24px] border border-dashed border-[var(--app-primary)]/35 bg-[var(--app-primary)]/8 text-[var(--app-primary-deep)] transition hover:bg-[var(--app-primary)]/14"
-        >
-          <ImagePlus className="h-7 w-7" />
-          <span className="mt-2 text-xs font-medium">{messages.images.add}</span>
-        </button>
-
+      {/* Delete badges hang off each tile's corner (outside the photo) so a tap on the photo always previews. */}
+      {/* The photo itself only previews; deleting is a separate button under it, so a tap can't delete by accident. */}
+      <div className="grid grid-cols-4 gap-x-2 gap-y-1">
         {items.map((item) => (
-          <div key={item.id} className="relative aspect-square overflow-hidden rounded-[24px] bg-[#eef4eb]">
-            <Image
-              src={`/api/files/${item.id}`}
-              alt={item.originalName}
-              fill
-              unoptimized
-              sizes="(max-width: 430px) 33vw, 140px"
-              className="object-cover"
-            />
+          <div key={item.id}>
+            <div className="relative aspect-square">
+              <a
+                href={`/api/files/${item.id}`}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={item.originalName}
+                className="absolute inset-0 block overflow-hidden rounded-2xl bg-surface-2 focus-visible:outline-offset-2"
+              >
+                <Image
+                  src={`/api/files/${item.id}`}
+                  alt={item.originalName}
+                  fill
+                  unoptimized
+                  sizes="25vw"
+                  className="object-cover"
+                />
+              </a>
+            </div>
             <button
               type="button"
               onClick={() => handleDelete(item.id)}
-              className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm"
+              disabled={isBusy}
+              className="flex h-10 w-full items-center justify-center gap-1 text-xs text-ink-2"
               aria-label={`${messages.files.delete} ${item.originalName}`}
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 className="h-3.5 w-3.5" />
+              {messages.files.delete}
             </button>
           </div>
         ))}
+
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          disabled={isBusy}
+          className="flex aspect-square flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-ink-3 text-ink-2 transition active:scale-95"
+        >
+          <ImagePlus className="h-6 w-6" />
+          <span className="text-[11px]">{messages.images.add}</span>
+        </button>
       </div>
 
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/*"
-        multiple
-        onChange={handleUpload}
-        className="hidden"
-      />
+      <input ref={inputRef} type="file" accept="image/*" multiple onChange={handleUpload} className="hidden" />
 
-      {error ? <p className="mt-4 rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-500">{error}</p> : null}
+      {error ? (
+        <div className="mt-3">
+          <ErrorNote>{error}</ErrorNote>
+        </div>
+      ) : null}
     </section>
   );
 }

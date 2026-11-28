@@ -1,4 +1,3 @@
-import { PageHeader } from "@/components/page-header";
 import { TodoForm } from "@/components/forms/todo-form";
 import { getMessages } from "@/lib/i18n";
 import { getLanguage } from "@/lib/server/i18n";
@@ -10,14 +9,11 @@ export default async function TodoPage() {
   const { todos, version } = await getGlobalTodos();
 
   return (
-    <>
-      <PageHeader
-        title={messages.todo.pageTitle}
-        description={messages.todo.description}
-        backHref="/calendar"
-        backLabel={messages.meta.back}
-      />
-      <TodoForm initialItems={todos} initialVersion={version} />
-    </>
+    <TodoForm
+      title={messages.todo.pageTitle}
+      description={messages.todo.description}
+      initialItems={todos}
+      initialVersion={version}
+    />
   );
 }

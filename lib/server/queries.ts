@@ -3,13 +3,16 @@ import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 
 import {
+  addDaysToKey,
   buildCalendarDays,
+  diffInCalendarDays,
   getCalendarGridRange,
   getCycleAnchorDate,
   getCycleStatusLabel,
   todayKey,
 } from "@/lib/date";
 import { formatMonthLabel, type Language } from "@/lib/i18n";
+import { MAX_PERIOD_DAYS } from "@/lib/validation";
 import { query, type Runner, withClient, withSnapshot, withTransaction } from "@/lib/server/db";
 import type {
   CalorieEstimate,
@@ -172,62 +175,185 @@ export async function listPeriodLogs(): Promise<PeriodLog[]> {
   }));
 }
 
-export async function createPeriodLog(input: Pick<PeriodLog, "startDate" | "endDate">) {
-  const id = randomUUID();
-  const { rows } = await query<{
-    id: string;
-    start_date: string | Date;
-    end_date: string | Date;
-    created_at: string | Date;
-  }>(
-    `
-      INSERT INTO period_logs (id, start_date, end_date, updated_at)
-      VALUES ($1, $2, $3, NOW())
-      RETURNING id, start_date, end_date, created_at
-    `,
-    [id, input.startDate, input.endDate],
-  );
-  const row = rows[0];
+type PeriodRow = { id: string; start_date: string | Date; end_date: string | Date; created_at: string | Date };
 
-  return {
-    id: row.id,
-    startDate: ensureDateShape(row.start_date),
-    endDate: ensureDateShape(row.end_date),
-    createdAt: new Date(row.created_at).toISOString(),
+const toPeriodLog = (row: PeriodRow): PeriodLog => ({
+  id: row.id,
+  startDate: ensureDateShape(row.start_date),
+  endDate: ensureDateShape(row.end_date),
+  createdAt: new Date(row.created_at).toISOString(),
+});
+
+/**
+ * Keeps period_logs as separate, non-touching ranges: overlapping or adjacent
+ * ranges are merged into the earliest one. A merged range longer than
+ * MAX_PERIOD_DAYS throws PeriodTooLongError (the caller's transaction rolls back).
+ * Call with period_logs locked.
+ */
+async function normalizePeriodLogs(client: PoolClient) {
+  const { rows } = await client.query<PeriodRow>(
+    "SELECT id, start_date, end_date, created_at FROM period_logs ORDER BY start_date, created_at",
+  );
+  let current: { id: string; start: string; end: string; changed: boolean } | null = null;
+
+  const flush = async () => {
+    if (current?.changed) {
+      if (diffInCalendarDays(current.end, current.start) >= MAX_PERIOD_DAYS) {
+        throw new PeriodTooLongError();
+      }
+
+      await client.query("UPDATE period_logs SET end_date = $2, updated_at = NOW() WHERE id = $1", [current.id, current.end]);
+    }
   };
-}
 
-export async function updatePeriodLog(id: string, input: Pick<PeriodLog, "startDate" | "endDate">) {
-  const { rows } = await query<{
-    id: string;
-    start_date: string | Date;
-    end_date: string | Date;
-    created_at: string | Date;
-  }>(
-    `
-      UPDATE period_logs
-      SET start_date = $2, end_date = $3, updated_at = NOW()
-      WHERE id = $1
-      RETURNING id, start_date, end_date, created_at
-    `,
-    [id, input.startDate, input.endDate],
-  );
-  const row = rows[0];
+  for (const row of rows) {
+    const start = ensureDateShape(row.start_date);
+    const end = ensureDateShape(row.end_date);
 
-  if (!row) {
-    return null;
+    if (current && start <= addDaysToKey(current.end, 1)) {
+      if (end > current.end) {
+        current.end = end;
+        current.changed = true;
+      }
+
+      await client.query("DELETE FROM period_logs WHERE id = $1", [row.id]);
+      continue;
+    }
+
+    await flush();
+    current = { id: row.id, start, end, changed: false };
   }
 
-  return {
-    id: row.id,
-    startDate: ensureDateShape(row.start_date),
-    endDate: ensureDateShape(row.end_date),
-    createdAt: new Date(row.created_at).toISOString(),
-  };
+  await flush();
+}
+
+async function lockPeriodLogs(client: PoolClient) {
+  // Single user, rare writes: serialise period changes so two taps can't interleave.
+  await client.query("LOCK TABLE period_logs IN SHARE ROW EXCLUSIVE MODE");
+}
+
+/** The stored range covering `date` (after normalising there is at most one). */
+async function periodContaining(client: PoolClient, date: string) {
+  const { rows } = await client.query<PeriodRow>(
+    "SELECT id, start_date, end_date, created_at FROM period_logs WHERE start_date <= $1 AND end_date >= $1",
+    [date],
+  );
+  return rows[0] ? toPeriodLog(rows[0]) : null;
+}
+
+/** Adds a range, merging it with any range it overlaps or touches. */
+export async function createPeriodLog(input: Pick<PeriodLog, "startDate" | "endDate">) {
+  return withTransaction(async (client) => {
+    await lockPeriodLogs(client);
+    await client.query("INSERT INTO period_logs (id, start_date, end_date, updated_at) VALUES ($1, $2, $3, NOW())", [
+      randomUUID(),
+      input.startDate,
+      input.endDate,
+    ]);
+    await normalizePeriodLogs(client);
+    return (await periodContaining(client, input.startDate))!;
+  });
+}
+
+/** Changes a range, merging it with any range it now overlaps or touches. Null if it no longer exists. */
+export async function updatePeriodLog(id: string, input: Pick<PeriodLog, "startDate" | "endDate">) {
+  return withTransaction(async (client) => {
+    await lockPeriodLogs(client);
+    const { rowCount } = await client.query(
+      "UPDATE period_logs SET start_date = $2, end_date = $3, updated_at = NOW() WHERE id = $1",
+      [id, input.startDate, input.endDate],
+    );
+
+    if (!rowCount) {
+      return null;
+    }
+
+    await normalizePeriodLogs(client);
+    return periodContaining(client, input.startDate);
+  });
 }
 
 export async function deletePeriodLog(id: string) {
   await query("DELETE FROM period_logs WHERE id = $1", [id]);
+}
+
+export class PeriodTooLongError extends Error {}
+
+/**
+ * Marks or unmarks one day as a period day, keeping period_logs as non-touching
+ * ranges: marking a day next to a range extends it (and joins two ranges it
+ * bridges); unmarking shortens a range or splits it in two. A result longer
+ * than MAX_PERIOD_DAYS is refused with PeriodTooLongError.
+ */
+export async function setPeriodDay(date: string, on: boolean) {
+  await withTransaction(async (client) => {
+    await lockPeriodLogs(client);
+    // Older data may still hold overlapping ranges; merge them first so the
+    // logic below sees at most one range per day.
+    await normalizePeriodLogs(client);
+    const { rows } = await client.query<{ id: string; start_date: string | Date; end_date: string | Date }>(
+      `
+        SELECT id, start_date, end_date
+        FROM period_logs
+        WHERE start_date <= ($1::date + 1) AND end_date >= ($1::date - 1)
+        ORDER BY start_date
+      `,
+      [date],
+    );
+    const ranges = rows.map((row) => ({
+      id: row.id,
+      start: ensureDateShape(row.start_date),
+      end: ensureDateShape(row.end_date),
+    }));
+    const containing = ranges.find((range) => range.start <= date && date <= range.end);
+    const tooLong = (start: string, end: string) => diffInCalendarDays(end, start) >= MAX_PERIOD_DAYS;
+
+    if (on) {
+      if (containing) {
+        return;
+      }
+
+      const before = ranges.find((range) => range.end === addDaysToKey(date, -1));
+      const after = ranges.find((range) => range.start === addDaysToKey(date, 1));
+
+      if (before && after) {
+        if (tooLong(before.start, after.end)) throw new PeriodTooLongError();
+        await client.query("UPDATE period_logs SET end_date = $2, updated_at = NOW() WHERE id = $1", [before.id, after.end]);
+        await client.query("DELETE FROM period_logs WHERE id = $1", [after.id]);
+      } else if (before) {
+        if (tooLong(before.start, date)) throw new PeriodTooLongError();
+        await client.query("UPDATE period_logs SET end_date = $2, updated_at = NOW() WHERE id = $1", [before.id, date]);
+      } else if (after) {
+        if (tooLong(date, after.end)) throw new PeriodTooLongError();
+        await client.query("UPDATE period_logs SET start_date = $2, updated_at = NOW() WHERE id = $1", [after.id, date]);
+      } else {
+        await client.query(
+          "INSERT INTO period_logs (id, start_date, end_date, updated_at) VALUES ($1, $2, $2, NOW())",
+          [randomUUID(), date],
+        );
+      }
+
+      return;
+    }
+
+    if (!containing) {
+      return;
+    }
+
+    if (containing.start === date && containing.end === date) {
+      await client.query("DELETE FROM period_logs WHERE id = $1", [containing.id]);
+    } else if (containing.start === date) {
+      await client.query("UPDATE period_logs SET start_date = $2, updated_at = NOW() WHERE id = $1", [containing.id, addDaysToKey(date, 1)]);
+    } else if (containing.end === date) {
+      await client.query("UPDATE period_logs SET end_date = $2, updated_at = NOW() WHERE id = $1", [containing.id, addDaysToKey(date, -1)]);
+    } else {
+      await client.query("UPDATE period_logs SET end_date = $2, updated_at = NOW() WHERE id = $1", [containing.id, addDaysToKey(date, -1)]);
+      await client.query(
+        "INSERT INTO period_logs (id, start_date, end_date, updated_at) VALUES ($1, $2, $3, NOW())",
+        [randomUUID(), addDaysToKey(date, 1), containing.end],
+      );
+    }
+  });
 }
 
 // The single definition of "this day has a record", per entry type:

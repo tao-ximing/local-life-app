@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
-import { Cormorant_Garamond, DM_Sans } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Instrument_Serif, Noto_Serif_SC } from "next/font/google";
 
 import { LanguageProvider } from "@/components/providers/language-provider";
 import { getMessages } from "@/lib/i18n";
@@ -7,20 +7,38 @@ import { getLanguage } from "@/lib/server/i18n";
 
 import "./globals.css";
 
-const dmSans = DM_Sans({
-  variable: "--font-dm-sans",
-  subsets: ["latin"],
+// Headings. CJK fonts are served as unicode-range slices; only the glyphs a
+// page uses are downloaded, so nothing is preloaded.
+const notoSerif = Noto_Serif_SC({
+  variable: "--font-noto-serif",
+  weight: ["500", "700"],
+  preload: false,
 });
 
-const cormorant = Cormorant_Garamond({
-  variable: "--font-cormorant",
+// Large numerals (dates, temperatures, calories).
+const instrument = Instrument_Serif({
+  variable: "--font-instrument",
+  weight: "400",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
 });
 
 export const metadata: Metadata = {
   title: "Sprout Life",
-  description: "A local-only lifestyle tracker for diary, cycle, garden, diet, and files.",
+  description: "A private, local-only journal for diary, cycle, diet, fitness and files.",
+  // Home-screen web app (see app/manifest.ts).
+  appleWebApp: { capable: true, title: "Sprout", statusBarStyle: "default" },
+  icons: { apple: "/apple-touch-icon.png", icon: [{ url: "/icon-192.png", sizes: "192x192", type: "image/png" }] },
+  other: { "apple-mobile-web-app-capable": "yes" },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f4f0e8" },
+    { media: "(prefers-color-scheme: dark)", color: "#151311" },
+  ],
 };
 
 export default async function RootLayout({
@@ -33,7 +51,7 @@ export default async function RootLayout({
 
   return (
     <html lang={lang} suppressHydrationWarning>
-      <body className={`${dmSans.variable} ${cormorant.variable} bg-[var(--app-bg)] antialiased`}>
+      <body className={`${notoSerif.variable} ${instrument.variable}`}>
         <LanguageProvider lang={lang} messages={messages}>
           {children}
         </LanguageProvider>

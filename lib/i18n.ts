@@ -10,6 +10,8 @@ export type CyclePhase = "menstrual" | "ovulationWindow" | "follicular" | "lutea
 const catalogs = {
   zh: {
     nav: {
+      today: "今天",
+      todo: "待办",
       calendar: "日历",
       mine: "我的",
     },
@@ -21,6 +23,9 @@ const catalogs = {
       switching: "切换中...",
     },
     common: {
+      estimateOutdated: "内容已改，可重新估算",
+      networkError: "网络连接失败，请检查网络后重试。",
+      reestimate: "重新估算",
       untitled: "未命名",
       save: "保存",
       saving: "保存中...",
@@ -48,6 +53,12 @@ const catalogs = {
       error: "用户名或密码不正确，请重试。",
     },
     calendar: {
+      thisMonth: "本月",
+      backToToday: "今天",
+      cycleDay: "第 {day} 天",
+      recordToday: "记录今天",
+      todoAllDone: "都完成了，可以歇一歇。",
+      todoMore: "还有 {count} 件",
       title: "日历",
       description: "点一天进入当天记录，顺手看天气和长期待办。",
       cycleStatusLabel: "周期状态",
@@ -63,11 +74,12 @@ const catalogs = {
       weatherTitleStale: "最近天气",
       weatherFallback: "暂时还没有天气数据。",
       weatherRefreshNote: "每天第一次打开日历时自动更新。",
-      todoTitle: "大型待办",
+      todoTitle: "待办",
       todoEmpty: "还没有长期事项，先整理一件最重要的事吧。",
       todoAction: "编辑待办",
     },
     cycle: {
+      predictedPeriod: "预测经期",
       currentPhase: "当前周期阶段",
       recordedPeriod: "真实经期",
       phases: {
@@ -78,20 +90,25 @@ const catalogs = {
       },
     },
     dailyRecord: {
+      today: "今天",
+      prevDay: "前一天",
+      nextDay: "后一天",
       photoCount: "{count} 张照片",
-      diaryTitle: "日记摘要",
+      diaryTitle: "日记",
       diaryEmpty: "写下今天的想法、心情和感受。",
       diaryAction: "写日记",
-      dietTitle: "饮食摘要",
+      dietTitle: "饮食",
       dietEmpty: "记录早餐、午餐、晚餐、加餐和备注。",
       dietSaved: "今天的饮食已保存。",
       dietAction: "饮食记录",
       dietAdd: "添加饮食",
-      fitnessTitle: "健身摘要",
+      fitnessTitle: "健身",
       fitnessEmpty: "把今天的训练动作和感受记下来。",
       fitnessAction: "健身记录",
     },
     diary: {
+      moodPresets: ["平静", "开心", "充实", "疲惫", "烦躁", "低落"],
+      tagsAddPlaceholder: "继续添加",
       pageTitle: "写日记",
       titleLabel: "标题",
       titlePlaceholder: "给今天起一个名字",
@@ -105,6 +122,7 @@ const catalogs = {
       error: "暂时无法保存日记。",
     },
     diet: {
+      snacksShort: "加餐",
       pageTitle: "饮食记录",
       breakfast: "早餐",
       breakfastPlaceholder: "今天早上吃了什么？",
@@ -129,6 +147,11 @@ const catalogs = {
       error: "暂时无法保存饮食记录。",
     },
     fitness: {
+      estimateSummaries: {"newFormulas": "按新查到的动作公式估算。", "cachedPlusPreset": "按已保存的动作公式和内置动作规则估算。", "cached": "按已保存的动作公式估算。", "preset": "按内置动作规则估算。"},
+      deleteExercise: "删除动作",
+      setsUnit: "组",
+      repsUnit: "次/组",
+      secondsUnit: "秒",
       pageTitle: "健身记录",
       summary: "今日训练概况",
       summaryPlaceholder: "比如：下班后做了 40 分钟有氧和核心训练",
@@ -165,11 +188,17 @@ const catalogs = {
       emptyExercise: "至少加一个动作名会更方便估算，但现在也可以先保存。",
     },
     todo: {
-      pageTitle: "大型待办",
+      doneSection: "已完成 {count}",
+      markDone: "标记完成",
+      markOpen: "标记未完成",
+      titleLabel: "事项",
+      detailLabel: "补充说明",
+      saved: "已保存",
+      pageTitle: "待办",
       description: "这里放长期事项，不跟具体某一天绑定。",
       firstPlaceholder: "添加第一件长期事项",
       nextPlaceholder: "再添加一件事项",
-      detailPlaceholder: "拆成一句补充说明、里程碑，或下一步",
+      detailPlaceholder: "补充说明（可选）",
       addItem: "新增事项",
       save: "保存待办",
       saving: "保存中...",
@@ -181,6 +210,15 @@ const catalogs = {
       progressSummary: "{completed}/{total} 已完成",
     },
     mine: {
+      profileSection: "资料",
+      cycleSection: "周期",
+      dataSection: "数据",
+      systemSection: "系统",
+      cycleSummary: "周期 {cycle} 天 · 经期 {period} 天",
+      age: "年龄",
+      height: "身高",
+      weight: "体重",
+      export: "导出数据",
       title: "我的",
       description: "管理基础资料、周期设置和本地文件。",
       spaceLabel: "我的空间",
@@ -193,20 +231,36 @@ const catalogs = {
       logoutError: "暂时无法退出登录。",
     },
     profile: {
+      nicknameTooLong: "昵称最多 40 个字。",
+      birthdayInvalid: "生日需在 1900 年之后。",
+      nicknameRequired: "昵称不能为空。",
+      heightRange: "身高需为 50–250 的整数。",
+      weightRange: "体重需在 20–300 之间，最多一位小数。",
+      ageUnit: "{age} 岁",
+      birthdayFuture: "生日不能晚于今天。",
+      hint: "年龄、身高和体重只用于热量估算。",
       title: "基础资料",
       description: "保存几项常用的个人信息，也方便热量估算更贴近你自己。",
       nickname: "昵称",
       nicknamePlaceholder: "希望应用怎么称呼你？",
       birthday: "生日",
-      height: "身高（cm）",
+      height: "身高",
       heightPlaceholder: "164",
-      weight: "体重（kg）",
+      weight: "体重",
       weightPlaceholder: "54.5",
       save: "保存资料",
       saving: "保存中...",
       error: "暂时无法保存资料。",
     },
     cycleSettings: {
+      paramsSection: "预测参数",
+      rangeHint: "周期 {cycleMin}–{cycleMax} 天，经期 {periodMin}–{periodMax} 天。",
+      backfill: "补录一段",
+      historyHowTo: "平时在「今天」页直接打开「经期」开关即可；这里用来查看、修改或补录过去的整段经期。",
+      deleteConfirm: "删除 {range} 这段经期记录？",
+      periodTooLong: "经期天数必须少于周期长度。",
+      lastedDays: "{days} 天",
+      pickEnd: "再选结束日期",
       title: "周期设置",
       description: "管理预测参数，并补录真实经期历史。",
       cycleLength: "周期长度",
@@ -241,6 +295,7 @@ const catalogs = {
       error: "请填写有效的周期长度、经期天数和日期。",
     },
     files: {
+      deleteConfirm: "删除这个文件？删除后无法恢复。",
       title: "文件",
       description: "上传、打开、下载和删除保存在这台电脑上的文件。",
       sectionTitle: "本地文件",
@@ -256,6 +311,7 @@ const catalogs = {
       syncing: "同步文件中...",
     },
     images: {
+      deleteConfirm: "删除这张照片？删除后无法恢复。",
       title: "图片",
       description: "像发笔记一样，把今天想留存的图片放进来。",
       add: "添加图片",
@@ -265,6 +321,8 @@ const catalogs = {
       syncing: "同步中...",
     },
     export: {
+      rangeError: "开始日期不能晚于结束日期。",
+      dayTitle: "导出这一天",
       button: "导出",
       title: "导出数据",
       dateRange: "日期范围",
@@ -280,6 +338,22 @@ const catalogs = {
       empty: "所选范围内没有数据。",
       cancel: "取消",
     },
+    autosave: {
+      saving: "保存中…",
+      saved: "已保存",
+      error: "没保存上",
+      retry: "重试",
+    },
+    day: {
+      openMonth: "打开月历",
+      prevWeek: "上一周",
+      nextWeek: "下一周",
+      periodSwitch: "经期",
+      periodDay: "经期第 {day} 天",
+      predicted: "预测",
+      periodTooLong: "一段经期最长 15 天，这样标会超出。",
+      periodError: "没能更新经期，请重试。",
+    },
     meta: {
       back: "返回上一页",
       previousMonth: "上个月",
@@ -292,6 +366,8 @@ const catalogs = {
   },
   en: {
     nav: {
+      today: "Today",
+      todo: "To-do",
       calendar: "Calendar",
       mine: "Mine",
     },
@@ -303,6 +379,9 @@ const catalogs = {
       switching: "Switching...",
     },
     common: {
+      estimateOutdated: "Changed since — re-estimate",
+      networkError: "Can't reach the server. Check your connection and try again.",
+      reestimate: "Re-estimate",
       untitled: "Untitled",
       save: "Save",
       saving: "Saving...",
@@ -330,6 +409,12 @@ const catalogs = {
       error: "Incorrect username or password.",
     },
     calendar: {
+      thisMonth: "This month",
+      backToToday: "Today",
+      cycleDay: "Day {day}",
+      recordToday: "Log today",
+      todoAllDone: "All done. Take a breather.",
+      todoMore: "{count} more",
       title: "Calendar",
       description: "Open each day, check today’s weather, and keep an eye on your big todos.",
       cycleStatusLabel: "Cycle status",
@@ -345,11 +430,12 @@ const catalogs = {
       weatherTitleStale: "Latest weather",
       weatherFallback: "Weather is not available yet.",
       weatherRefreshNote: "Refreshes the first time you open the calendar each day.",
-      todoTitle: "Big Todos",
+      todoTitle: "To-do",
       todoEmpty: "No long-running tasks yet. Start with one important thing.",
       todoAction: "Edit Todos",
     },
     cycle: {
+      predictedPeriod: "Predicted period",
       currentPhase: "Current cycle phase",
       recordedPeriod: "Recorded Period",
       phases: {
@@ -360,20 +446,25 @@ const catalogs = {
       },
     },
     dailyRecord: {
+      today: "Today",
+      prevDay: "Previous day",
+      nextDay: "Next day",
       photoCount: "{count} photo(s)",
-      diaryTitle: "Diary Summary",
+      diaryTitle: "Diary",
       diaryEmpty: "Capture your thoughts and feelings for the day.",
       diaryAction: "Write Diary",
-      dietTitle: "Diet Summary",
+      dietTitle: "Diet",
       dietEmpty: "Keep breakfast, lunch, dinner, snacks, and notes in one place.",
       dietSaved: "Meals saved for today.",
       dietAction: "Diet Log",
       dietAdd: "Add meals",
-      fitnessTitle: "Fitness Summary",
+      fitnessTitle: "Fitness",
       fitnessEmpty: "Track what you trained and how it felt.",
       fitnessAction: "Fitness Record",
     },
     diary: {
+      moodPresets: ["Calm", "Happy", "Fulfilled", "Tired", "Irritable", "Low"],
+      tagsAddPlaceholder: "Add another",
       pageTitle: "Write Diary",
       titleLabel: "Title",
       titlePlaceholder: "Name today in your own words",
@@ -387,6 +478,7 @@ const catalogs = {
       error: "Unable to save diary right now.",
     },
     diet: {
+      snacksShort: "Snacks",
       pageTitle: "Diet Log",
       breakfast: "Breakfast",
       breakfastPlaceholder: "What did you have this morning?",
@@ -411,6 +503,11 @@ const catalogs = {
       error: "Unable to save diet log right now.",
     },
     fitness: {
+      estimateSummaries: {"newFormulas": "Estimated from newly looked-up exercise formulas.", "cachedPlusPreset": "Estimated with saved formulas plus built-in movement rules.", "cached": "Estimated from saved exercise formulas.", "preset": "Estimated with built-in movement rules."},
+      deleteExercise: "Delete exercise",
+      setsUnit: "sets",
+      repsUnit: "reps",
+      secondsUnit: "sec",
       pageTitle: "Fitness Record",
       summary: "Workout summary",
       summaryPlaceholder: "For example: 40 minutes of cardio and core after work",
@@ -447,11 +544,17 @@ const catalogs = {
       emptyExercise: "A named exercise helps estimating, but you can still save now.",
     },
     todo: {
-      pageTitle: "Big Todos",
+      doneSection: "Completed {count}",
+      markDone: "Mark done",
+      markOpen: "Mark not done",
+      titleLabel: "Task",
+      detailLabel: "Notes",
+      saved: "Saved",
+      pageTitle: "To-do",
       description: "Keep long-running tasks here instead of tying them to one day.",
       firstPlaceholder: "Add your first big todo",
       nextPlaceholder: "Add another item",
-      detailPlaceholder: "Add a note, milestone, or next step",
+      detailPlaceholder: "Notes (optional)",
       addItem: "Add Item",
       save: "Save Todos",
       saving: "Saving...",
@@ -463,6 +566,15 @@ const catalogs = {
       progressSummary: "{completed}/{total} completed",
     },
     mine: {
+      profileSection: "Profile",
+      cycleSection: "Cycle",
+      dataSection: "Data",
+      systemSection: "System",
+      cycleSummary: "{cycle}-day cycle · {period}-day period",
+      age: "Age",
+      height: "Height",
+      weight: "Weight",
+      export: "Export data",
       title: "Mine",
       description: "Manage your profile, cycle settings, and local files.",
       spaceLabel: "My Space",
@@ -475,20 +587,36 @@ const catalogs = {
       logoutError: "Unable to log out right now.",
     },
     profile: {
+      nicknameTooLong: "Nickname can be at most 40 characters.",
+      birthdayInvalid: "Birthday must be after 1900.",
+      nicknameRequired: "Nickname can't be empty.",
+      heightRange: "Height must be a whole number from 50 to 250.",
+      weightRange: "Weight must be 20–300 with at most one decimal.",
+      ageUnit: "{age} yrs",
+      birthdayFuture: "Birthday can't be in the future.",
+      hint: "Age, height and weight are only used for calorie estimates.",
       title: "Basic Profile",
       description: "Keep a few personal basics handy so estimates feel more tailored.",
       nickname: "Nickname",
       nicknamePlaceholder: "How should the app call you?",
       birthday: "Birthday",
-      height: "Height (cm)",
+      height: "Height",
       heightPlaceholder: "164",
-      weight: "Weight (kg)",
+      weight: "Weight",
       weightPlaceholder: "54.5",
       save: "Save Profile",
       saving: "Saving...",
       error: "Unable to save profile right now.",
     },
     cycleSettings: {
+      paramsSection: "Prediction",
+      rangeHint: "Cycle {cycleMin}–{cycleMax} days, period {periodMin}–{periodMax} days.",
+      backfill: "Add a past period",
+      historyHowTo: "Day to day, switch on “Period” on the Today page. Use this list to review, fix or back-fill whole periods.",
+      deleteConfirm: "Delete the period {range}?",
+      periodTooLong: "Period length must be shorter than the cycle length.",
+      lastedDays: "{days} days",
+      pickEnd: "Now pick the end date",
       title: "Cycle Settings",
       description: "Manage your prediction settings and log real period history.",
       cycleLength: "Cycle length",
@@ -523,6 +651,7 @@ const catalogs = {
       error: "Please enter a valid cycle length, period length, and date.",
     },
     files: {
+      deleteConfirm: "Delete this file? This can't be undone.",
       title: "Files",
       description: "Upload, open, download, and remove files stored on this computer.",
       sectionTitle: "Local Files",
@@ -538,6 +667,7 @@ const catalogs = {
       syncing: "Syncing files...",
     },
     images: {
+      deleteConfirm: "Delete this photo? This can't be undone.",
       title: "Images",
       description: "Add photos the way you would attach images to a note.",
       add: "Add Photos",
@@ -547,6 +677,8 @@ const catalogs = {
       syncing: "Syncing...",
     },
     export: {
+      rangeError: "The start date can't be after the end date.",
+      dayTitle: "Export this day",
       button: "Export",
       title: "Export Data",
       dateRange: "Date Range",
@@ -561,6 +693,22 @@ const catalogs = {
       error: "Export failed. Please try again.",
       empty: "No data in the selected range.",
       cancel: "Cancel",
+    },
+    autosave: {
+      saving: "Saving…",
+      saved: "Saved",
+      error: "Not saved",
+      retry: "Retry",
+    },
+    day: {
+      openMonth: "Open month view",
+      prevWeek: "Previous week",
+      nextWeek: "Next week",
+      periodSwitch: "Period",
+      periodDay: "Period day {day}",
+      predicted: "Predicted",
+      periodTooLong: "A period can be at most 15 days; marking this day would exceed that.",
+      periodError: "Couldn't update the period. Try again.",
     },
     meta: {
       back: "Go back",
@@ -586,6 +734,39 @@ export function getMessages(lang: Language): Messages {
 
 export function getDateLocale(lang: Language) {
   return lang === "zh" ? zhCN : enUS;
+}
+
+// Fixed fitness estimate notes are stored with the record in whatever language
+// was active; older records stored these English sentences.
+const LEGACY_ESTIMATE_SUMMARIES: Record<string, keyof Messages["fitness"]["estimateSummaries"]> = {
+  "Estimated from newly cached exercise formulas.": "newFormulas",
+  "Estimated with cached formulas plus built-in movement heuristics.": "cachedPlusPreset",
+  "Estimated from saved exercise formulas.": "cached",
+  "Estimated with built-in movement heuristics.": "preset",
+};
+
+/** Shows a stored fixed estimate note in the current language; free text (AI summaries) is returned as is. */
+export function localizeEstimateSummary(summary: string, lang: Language) {
+  const text = summary.trim();
+  let key: keyof Messages["fitness"]["estimateSummaries"] | undefined = LEGACY_ESTIMATE_SUMMARIES[text];
+
+  if (!key) {
+    for (const catalog of Object.values(catalogs)) {
+      const entries = Object.entries(catalog.fitness.estimateSummaries) as Array<[keyof Messages["fitness"]["estimateSummaries"], string]>;
+      key = entries.find(([, value]) => value === text)?.[0];
+
+      if (key) {
+        break;
+      }
+    }
+  }
+
+  return key ? getMessages(lang).fitness.estimateSummaries[key] : summary;
+}
+
+/** Month name alone: "3月" / "March". */
+export function formatMonthName(date: Date, lang: Language) {
+  return format(date, lang === "zh" ? "M月" : "MMMM", { locale: getDateLocale(lang) });
 }
 
 export function formatMonthLabel(date: Date, lang: Language) {
