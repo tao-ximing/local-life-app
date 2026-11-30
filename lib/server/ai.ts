@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 
 import { env } from "@/lib/env";
 import { generateJson } from "@/lib/server/agy";
@@ -16,18 +16,25 @@ const SYSTEM = "You are a calorie estimation backend. Reply with a single JSON o
 const AGY_PROJECT = "local-life-app";
 
 /**
- * Sends the prompt to each configured model in turn and returns the first reply
- * that parses as JSON *and* matches `schema`. A model that answers with the
- * wrong shape is treated like a failed model.
+ * Sends the prompt to each configured model in turn and returns the first
+ * result that matches `schema`. agy checks it against the JSON Schema first
+ * (the model can correct itself within the call), then zod checks it again.
+ * A model that still has no valid result is treated like a failed model.
  */
 export async function runGeminiJson<T extends z.ZodTypeAny>(prompt: string, schema: T): Promise<z.infer<T>> {
+  // io: "output" makes fields with a zod default required, so the model has to answer them
+  // (null counts). With "input" it could skip them and zod would silently fill in the default,
+  // e.g. a fitness formula would be cached with secondsPerRep: null. It also sets
+  // additionalProperties: false, so prompts must not ask for fields missing from the zod schema.
+  const jsonSchema = z.toJSONSchema(schema, { io: "output" });
   const failures: string[] = [];
 
   for (const model of GEMINI_MODEL_POOL) {
     try {
-      // retries: 0 — a bad reply moves on to the next model instead (keeps the worst case inside the timeout).
+      // retries: 0 — no valid result moves on to the next model instead (keeps the worst case inside the timeout).
       const { data } = await generateJson(prompt, {
         system: SYSTEM,
+        schema: jsonSchema,
         model,
         timeoutS: Math.max(1, Math.round(GEMINI_TIMEOUT_MS / 1000)),
         project: AGY_PROJECT,

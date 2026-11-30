@@ -86,11 +86,13 @@
 - 饮食：把餐单、备注和年龄、身高、体重发给 Gemini。回复经 zod 校验后裁成合理区间，返回 `{low, high, summary, method:"ai"}`。
 - 健身：每个动作先找公式，顺序是：`fitness_calorie_formulas` 缓存 → 内置预设 → 都没有时只把这些动作的名称和组数、次数、时长等参数发给 Gemini 查 MET 公式（回复经 zod 校验后写入缓存）→ 仍没有就用通用兜底公式。
   - 热量 = MET × 体重（kg）× 小时，上下各浮动 12%。体重取资料里 20–300 kg 范围内的值，否则按 55 kg。
-- `runGeminiJson(prompt, schema)`（`lib/server/ai.ts`）按模型池依次尝试，返回第一个解析成功且符合 zod schema 的结果；某个模型失败或格式不对就换下一个，不在同一模型上重答。
-  - 调用走 `lib/server/agy.ts`（agy-plugin-cc 的 TS 客户端副本，源头 `~/agy-plugin-cc/plugins/agy/skills/agy-api/agy_api.ts`，**不要只在这里改**）：子进程运行 `agy`，用精简 agent（不带 agy 写代码用的系统提示词和工具），system 是固定的一句"只回一个 JSON"，prompt 从 stdin 传；每次调用都是新对话；带 `--project local-life-app`（只用来在 agy 历史里归类）。
+- `runGeminiJson(prompt, schema)`（`lib/server/ai.ts`）按模型池依次尝试，返回第一个符合 schema 的结果；某个模型失败、没交出合格结果就换下一个（`retries: 0`，应用不再追问；agy 在一次调用内部可能让模型重答）。
+  - zod schema 用 `z.toJSONSchema(schema, { io: "output" })` 转成 JSON Schema，交给 agy 的 `--json-schema` 校验；结果取 agy 的 `structured_output`，再过一遍 zod。`io: "output"` 让有默认值的字段也必填（可以是 null），并禁止多余字段，所以 prompt 里列的字段要和 zod schema 一致。
+  - 调用走 `lib/server/agy.ts`（agy-plugin-cc 的 TS 客户端副本，源头 `~/agy-plugin-cc/plugins/agy/skills/agy-api/agy_api.ts`，**不要只在这里改**）：子进程运行 `agy`，用精简 agent（不带 agy 写代码用的系统提示词，只放行交结果用的 `finish` 工具），system 是固定的一句"只回一个 JSON"，prompt 从 stdin 传；每次调用都是新对话；带 `--project local-life-app`（只用来在 agy 历史里归类）。
   - agy 路径：`AGY_BIN` → PATH → `~/.local/bin/agy`（systemd 服务的 PATH 里没有 `~/.local/bin`，靠最后这个兜底）。agy 要在这台机器上装好并登录。
-  - 模型池默认 `gemini-3.8-flash-low`、`gemini-4-neon-low`（agy 的模型名，`agy models` 列出；可用 `GEMINI_MODELS` / `GEMINI_MODEL` 改）。每个模型超时默认 20 秒（`GEMINI_TIMEOUT_MS`），两个都超时也在浏览器的 45 秒超时之内。
-  - 实测（2026-11-28）：饮食估算 6.3 秒、健身公式 6.5 秒（第一个模型就成功）。比原来直接调 API（约 1 秒）慢。
+  - 模型池默认 `gemini-3.8-flash-low`、`gemini-4-neon-low`（agy 的模型名，`agy models` 列出；可用 `GEMINI_MODELS` / `GEMINI_MODEL` 改）。每个模型超时默认 20 秒（`GEMINI_TIMEOUT_MS`），不含 agy 启动和退出的约 3–4 秒；两个模型都超时的话预计约 47 秒（推算，没有实测），会超过浏览器的 45 秒超时。
+  - 实测（2026-11-30，带 schema，都是 1 轮）：`gemini-3.8-flash-low` 饮食 7.0 秒、健身 19.6 秒和 11.6 秒；`gemini-4-neon-low` 饮食 12.5 秒、健身 11.6 秒。
+  - agy 超时后仍报 `SUCCESS`，但 result 里有 `finished_reason: "print_timeout"`；客户端据此报"超时（Ns）"，`runGeminiJson` 换下一个模型。
   - 自动生成的 agent 放在 `~/.cache/agy-api/<哈希>/`；agy 自己会在本机 `~/.gemini/antigravity-cli/` 保存每次对话（包括发出去的餐单和身体数据）。
 - 客户端会记录表单的修订号：估算期间表单有改动，返回的结果就丢弃；估算进行中不能保存。
 - 照片、文件路径和 URL 都不会发给 Gemini。

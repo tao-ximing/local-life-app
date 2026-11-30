@@ -3,6 +3,34 @@
 只记三类改动：**数据格式变了**、**行为变了**、**某个决定被推翻了**。普通重构和小修看 git log。
 改了数据格式或行为，要在同一个 commit 里同步更新本文件和 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+## v0.7 — 2026-11-30
+
+### 行为变化
+
+- **热量估算改由 agy 按 schema 校验**：`lib/server/agy.ts` 同步到 agy-plugin-cc 0.2.1；`runGeminiJson` 把 zod schema 转成 JSON Schema 传给 agy 的 `--json-schema`。不合格时 agy 让模型在同一次调用里重答；没有 `structured_output` 就算这个模型失败，换下一个。之后仍用 zod 再校验一次；`retries: 0`、模型顺序、20 秒超时都没变。
+- 有默认值的字段（`summary`，以及健身公式的 `secondsPerRep`、`restSecondsPerSet`、`baseMinutes`、`notes`）现在模型必须写出来（数值可以是 null），不能漏掉；也不能多出 schema 之外的字段。饮食 prompt 因此去掉 `"method": "ai"`（zod schema 里没有这个字段；接口返回的 `method` 一直由路由自己填，没变）。
+
+- **agy 超时能认出来了**：agy 超时后仍报 `SUCCESS`，客户端 0.2.1 改看 result 里的 `finished_reason: "print_timeout"`，报"超时（Ns）"。两个模型都超时时，饮食接口返回 503 和"Gemini 请求超时了"，不再是通用的失败提示（前提是浏览器还没到自己的 45 秒超时，见 ARCHITECTURE 第 5 节）。
+
+### 数据格式
+
+- 数据库和 API 形状都没变。
+- 本机新增一个精简 agent 目录 `~/.cache/agy-api/<哈希>/`（`tools: [finish]`），旧目录（`tools: []`）不再使用。
+
+### 决策记录
+
+- **`toJSONSchema` 用 `io: "output"`，不用 `"input"`**：`"input"` 会让有默认值的字段变成可省略，模型漏了 zod 就填默认值，健身公式会带着 `secondsPerRep: null` 存进缓存、一直复用。
+- **转出来的 schema 不做改动**：`$schema`、`default`、`additionalProperties: false`、`anyOf`（可空字段）、`exclusiveMinimum` 等 agy 1.5.20 都能接受（没有逐项验证 agy 是否真的按它们拦截）。
+
+### 验证（2026-11-30）
+
+- `npx tsc --noEmit`、`npm run lint` 通过。
+- 客户端 0.2.0：单独编译后直接运行两个路由的 `POST`（真实的 prompt 和 zod schema，编造的输入；数据库、资料和语言模块换成假的，没有登录、没有写库），真调 agy：两个默认模型的饮食、健身都通过 zod，另加一次健身，共 5 次，都带 `--json-schema`、1 轮、有 `structured_output`。用时见 ARCHITECTURE 第 5 节；最慢的健身一次 19.6 秒（agy 记录的 15.9 秒），离 20 秒超时不远。
+- 客户端 0.2.0：把超时设成 3 秒调了 1 次健身，agy 按时停止，整个请求 6.4 秒，路由退回通用公式；但错误里没有"超时"两个字，0.2.1 修的就是这个。
+- 客户端 0.2.1：同样的隔离方法，默认模型池、超时设成 1 秒，真调 1 次饮食路由：两个模型依次报"超时（1s）"，返回 503 和"Gemini 请求超时了，请稍后再试一次。"，共 8.9 秒。正常估算没有重测。
+- 已上线：`npm run build` 成功并重启 `sprout-life`；服务正常启动，登录页返回 200，没登录时估算接口返回 401。
+- **没有做**：网页端点"估算"按钮；agy 让模型重答的情况（5 次都是一次通过）；第一个模型失败后由第二个成功返回（只测过两个都超时）；默认 20 秒下真的超时；在 systemd 服务里真调 agy。
+
 ## v0.6 — 2026-11-28
 
 ### 行为变化

@@ -88,7 +88,7 @@ export async function POST(
     const result = await runGeminiJson(
       `
 Reply with a filled JSON object only. No markdown. No extra text.
-Schema: {"low": number, "high": number, "likely": number, "summary": string, "method": "ai"}
+Schema: {"low": number, "high": number, "likely": number, "summary": string}
 Task: estimate today's total calorie range for one adult woman from this food log.
 Profile: female, age ${age ?? "unknown"}, height ${profile.heightCm ?? "unknown"} cm, weight ${profile.weightKg ?? "unknown"} kg.
 Food log:

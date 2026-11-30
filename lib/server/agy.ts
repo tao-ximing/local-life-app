@@ -6,6 +6,8 @@
  * agy_api.ts — 把 agy CLI（Antigravity，用 Gemini 订阅额度）当成一个干净的 LLM API 来调用。
  * TypeScript / Node 版，和同目录的 agy_api.py 做法一样：精简 agent（excludeDefaultComponents + tools: []），
  * agent.md 的正文 = system 指令；每种 system 内容一个工作目录（~/.cache/agy-api/<哈希>/）；prompt 走 stdin。
+ * generateJson 传了 schema 时换成 tools: [finish] 的精简 agent，用 agy 的 --json-schema：agy 按 schema 校验，
+ * 不合格就让模型在同一轮里重答，结果在 structured_output 里（实测 2026-11-29，agy 1.5.20）。
  * 只依赖 Node 标准库（node:child_process / fs / crypto / os / path），Node 18+。
  *
  * 来源：agy-plugin-cc 仓库 plugins/agy/skills/agy-api/agy_api.ts。项目里用的是复制过去的一份，
@@ -13,7 +15,7 @@
  *
  *   import { generate, generateJson, Chat } from "./agy_api";
  *   const r = await generate("……", { system: "……", model: "gemini-4-neon-high" });
- *   const data = await generateJson("……", { system: "……" });   // 返回解析好的 JSON（unknown），调用方自己校验
+ *   const { data } = await generateJson("……", { system: "……", schema: {...} });   // data 是 unknown，调用方自己校验
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -21,7 +23,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { homedir } from "node:os";
 import path from "node:path";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.1";
 
 const expand = (p: string) => (p.startsWith("~") ? path.join(homedir(), p.slice(1)) : p);
 
@@ -50,6 +52,8 @@ interface AgyResultEvent {
   duration_seconds?: number;
   num_turns?: number;
   usage?: Usage;
+  structured_output?: unknown;   // 只有带 --json-schema 且校验通过时才有
+  finished_reason?: string;      // agy 超时时是 "print_timeout"（status 仍是 SUCCESS）
 }
 
 export interface Usage {
@@ -68,6 +72,8 @@ export interface Result {
   numTurns: number;
   model: string;
   workspace: string;   // 这次用的工作目录（里面是自动生成的 agent.md），排查问题用
+  /** 传了 jsonSchema 且 agy 校验通过时 = structured_output；否则 undefined。 */
+  structured?: unknown;
 }
 
 export interface Options {
@@ -76,11 +82,21 @@ export interface Options {
   conversationId?: string;   // 接着某次对话继续（system 必须和那次相同）
   timeoutS?: number;
   project?: string;          // agy 的 --project，只用来在 agy 历史里归类，不影响隔离
+  /**
+   * 透传 agy 的 --json-schema（agent 换成放行 finish 的那个）。校验通过时 Result.structured 是结果；
+   * Result.text 可能含被拒的旧答案，不要拿它当结果。schema 满足不了时 agy 重试几轮后仍报 SUCCESS，只是没有结果。
+   */
+  jsonSchema?: object;
 }
 
-/** 每种 system 指令一个工作目录（按内容哈希），里面放精简 agent。agy 只在 cwd 的 .agents/agents/ 里找自定义 agent。 */
-function workspace(system: string): string {
-  const dir = path.join(HOME, createHash("sha256").update(system).digest("hex").slice(0, 16));
+/**
+ * 每种 system 指令一个工作目录（按内容哈希），里面放精简 agent。agy 只在 cwd 的 .agents/agents/ 里找自定义 agent。
+ * structured：agent 只放行 finish 工具（--json-schema 靠它交结果），用另一个目录（哈希里加了标记），
+ * 这样 agent.md 写一次就不再改，不传 schema 的调用和以前完全一样。
+ */
+function workspace(system: string, structured = false): string {
+  const key = structured ? `finish\0${system}` : system;
+  const dir = path.join(HOME, createHash("sha256").update(key).digest("hex").slice(0, 16));
   const agentDir = path.join(dir, ".agents", "agents", AGENT);
   const file = path.join(agentDir, "agent.md");
   if (!existsSync(file)) {
@@ -88,7 +104,7 @@ function workspace(system: string): string {
     const body =
       "---\nname: raw\ndescription: Plain LLM call via agy_api. No tools, no default prompt sections.\n" +
       "mainAgent: true\nexcludeDefaultComponents: true\ninheritCustomizations: false\ninheritMcp: false\n" +
-      "tools: []\n---\n\n" + system.trim() + "\n";
+      `tools: [${structured ? "finish" : ""}]\n---\n\n` + system.trim() + "\n";
     const tmpDir = mkdtempSync(path.join(agentDir, ".tmp-"));   // 并发调用各写各的临时文件，再原子替换
     const tmp = path.join(tmpDir, "agent.md");
     writeFileSync(tmp, body, { mode: 0o600 });   // system 里可能有简历等私人内容
@@ -108,7 +124,8 @@ export function generate(prompt: string, opts: Options = {}): Promise<Result> {
     "--agent", AGENT, "--model", model, "--disable-slash-commands", "--print-timeout", `${timeoutS}s`];
   if (opts.conversationId) args.push("--conversation", opts.conversationId);
   if (opts.project) args.push("--project", opts.project);
-  const ws = workspace(opts.system ?? "");
+  if (opts.jsonSchema !== undefined) args.push("--json-schema=" + JSON.stringify(opts.jsonSchema));
+  const ws = workspace(opts.system ?? "", opts.jsonSchema !== undefined);
 
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { cwd: ws, stdio: ["pipe", "pipe", "pipe"] });
@@ -134,6 +151,8 @@ export function generate(prompt: string, opts: Options = {}): Promise<Result> {
         }
       }
       if (!res) return reject(new AgyError(`没有拿到结果（退出码 ${code}）：${(stderr || stdout).slice(-500)}`));
+      if (res.finished_reason === "print_timeout")   // agy 超时后仍报 SUCCESS，response 不完整（可能是空的）
+        return reject(new AgyError(`超时（${timeoutS}s）`));
       if (res.status !== "SUCCESS")
         return reject(new AgyError(`agy ${res.status}: ${res.error || res.response}`.slice(0, 500)));
       resolve({
@@ -144,6 +163,7 @@ export function generate(prompt: string, opts: Options = {}): Promise<Result> {
         numTurns: res.num_turns ?? 0,
         model,
         workspace: ws,
+        structured: res.structured_output,
       });
     });
     child.stdin.end(JSON.stringify({ event: "user", message: { role: "user", content: prompt } }) + "\n");
@@ -161,26 +181,37 @@ export function parseJson(text: string): unknown {
   return JSON.parse(t.slice(i, j + 1));
 }
 
-function jsonInstruction(schema?: object) {
-  const s = "Reply with only one JSON value (no code fence, no other text)";
-  return schema ? `${s} matching this JSON Schema:\n${JSON.stringify(schema)}` : `${s}.`;
+function jsonInstruction() {
+  return "Reply with only one JSON value (no code fence, no other text).";
 }
 
-export interface JsonOptions extends Omit<Options, "conversationId"> {
-  schema?: object;   // JSON Schema，写进提示里；不用 agy 的 --json-schema（精简 agent 下会反复重试）
-  retries?: number;  // 解析失败时在同一对话里让它重答的次数，默认 1
+export interface JsonOptions extends Omit<Options, "conversationId" | "jsonSchema"> {
+  /** JSON Schema。传了就走 agy 的 --json-schema（agy 自己校验，prompt 原样发送）；不传就在提示里要求只回 JSON、自己解析。 */
+  schema?: object;
+  retries?: number;  // 不可用时在同一对话里再要一次的次数，默认 1
   /** 额外校验（比如 zod 的 safeParse）；返回错误信息字符串就算失败，会触发重答。 */
   validate?: (data: unknown) => string | null;
 }
 
-/** 要求只回 JSON 并解析。返回 { data, result }。 */
+/** 返回 { data, result }。两种情况都再检查一遍 schema 顶层的 required 键和 validate。 */
 export async function generateJson(prompt: string, opts: JsonOptions = {}): Promise<{ data: unknown; result: Result }> {
   const { schema, retries = 1, validate, ...base } = opts;
-  let r = await generate(`${prompt}\n\n---\n\n${jsonInstruction(schema)}`, base);
+  const structured = schema !== undefined;
+  const ask = (p: string, conversationId?: string) =>
+    generate(p, { ...base, conversationId, ...(structured ? { jsonSchema: schema } : {}) });
+  const extract = (r: Result): unknown => {
+    if (!structured) return parseJson(r.text);
+    if (r.structured === undefined) throw new Error("没有调用 finish 交回符合 schema 的结果");
+    return r.structured;
+  };
+  const again = (problem: string) =>
+    `That reply was not usable (${problem}). ` +
+    (structured ? "Call the finish tool with a result that matches the schema." : jsonInstruction());
+  let r = await ask(structured ? prompt : `${prompt}\n\n---\n\n${jsonInstruction()}`);
   for (let attempt = 0; ; attempt++) {
     let problem: string;
     try {
-      const data = parseJson(r.text);
+      const data = extract(r);
       const required = (schema as { required?: string[] } | undefined)?.required ?? [];
       const missing = required.filter((k) => !data || typeof data !== "object" || !(k in (data as object)));
       problem = missing.length ? `缺少字段 ${missing.join(", ")}` : (validate?.(data) ?? "");
@@ -189,8 +220,7 @@ export async function generateJson(prompt: string, opts: JsonOptions = {}): Prom
       problem = e instanceof Error ? e.message : String(e);
     }
     if (attempt >= retries) throw new AgyError(`JSON 不可用（${problem}）：${r.text.slice(0, 300)}`);
-    r = await generate(`That reply was not usable (${problem}). ${jsonInstruction(schema)}`,
-      { ...base, conversationId: r.conversationId });
+    r = await ask(again(problem), r.conversationId);
   }
 }
 
